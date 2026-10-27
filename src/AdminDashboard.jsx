@@ -1,16 +1,27 @@
 ﻿import React, { useCallback, useEffect, useState } from 'react';
+import { useRef } from 'react';
 import {
-  Activity, ArrowRight, Building2, Check, ChevronRight, ClipboardList,
+  Activity, Archive, ArrowRight, Building2, Check, ChevronRight, ClipboardList,
   FileCheck2, FileText, Handshake, LayoutDashboard, LoaderCircle,
-  MapPinned, Plus, RefreshCw, ShieldCheck, Sparkles, TriangleAlert, Users,
+  Flag, MapPinned, MessageCircle, Package, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, TriangleAlert, Users, X,
 } from 'lucide-react';
+import { useMemo } from 'react';
+import { useLocation } from 'react-router-dom';
+import { getAllowedClaimTransitions, getAllowedReportTransitions } from '../shared/workflow-transitions.js';
+import { canApplyConversationResponse } from '../shared/conversation-selection.js';
+import { ReportImage } from './OperationalWorkspace.jsx';
+import { ConversationReportImage, ImageAttachmentPicker, SecureMessageAttachment } from './ConversationMedia.jsx';
+import { newOwnershipVerification, OwnershipVerificationChecklist } from './OwnershipVerificationChecklist.jsx';
 
 const sections = [
   ['overview', 'Overview', LayoutDashboard],
   ['users', 'User Management', Users],
   ['organizations', 'Organization Management', Building2],
   ['reports', 'Lost & Found Reports', FileText],
-  ['matches', 'AI Match Review', Sparkles],
+  ['assets', 'Asset Management', Package],
+  ['matches', 'Possible Matches', Sparkles],
+  ['confirmations', 'Customer Confirmations', MessageCircle],
+  ['messages', 'Customer Messages', MessageCircle],
   ['claims', 'Ownership Verification', FileCheck2],
   ['deposits', 'Police / Authority Deposits', MapPinned],
   ['analytics', 'Analytics', Activity],
@@ -19,23 +30,30 @@ const sections = [
 
 async function adminApi(path, options = {}) {
   const token = localStorage.getItem('ot-token');
+  const isFormData = options.body instanceof FormData;
   const response = await fetch(`/api${path}`, {
     ...options,
     headers: {
-      'Content-Type': 'application/json',
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
       Authorization: `Bearer ${token}`,
       ...options.headers,
     },
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `Request failed (${response.status}).`);
+  if (!response.ok) { const error = new Error(body.error || `Request failed (${response.status}).`); error.status = response.status; throw error; }
   return body;
 }
 
 export default function AdminDashboard() {
+  const location = useLocation();
   const [active, setActive] = useState('overview');
   const [data, setData] = useState(null);
   const [matches, setMatches] = useState([]);
+  const [verifications, setVerifications] = useState([]);
+  const [messageReportId, setMessageReportId] = useState('');
+  const [focusedVerificationId, setFocusedVerificationId] = useState('');
+  const [focusedClaimId, setFocusedClaimId] = useState('');
+  const [focusedReportIds, setFocusedReportIds] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -44,12 +62,14 @@ export default function AdminDashboard() {
     setLoading(true);
     setError('');
     try {
-      const [overview, matchData] = await Promise.all([
+      const [overview, matchData, verificationData] = await Promise.all([
         adminApi('/admin/overview'),
         adminApi('/matches'),
+        adminApi('/match-verifications'),
       ]);
       setData(overview);
       setMatches(matchData.matches || []);
+      setVerifications(verificationData.verifications || []);
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -58,6 +78,13 @@ export default function AdminDashboard() {
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const section = params.get('section');
+    if (section && sections.some(([id]) => id === section)) setActive(section);
+    if (section === 'messages') setMessageReportId(params.get('report') || '');
+    if (section === 'confirmations') setFocusedVerificationId(params.get('verification') || '');
+  }, [location.search]);
 
   const updateRole = async (user, role) => {
     try {
@@ -109,6 +136,77 @@ export default function AdminDashboard() {
       await refresh();
     } catch (requestError) {
       setError(requestError.message);
+      if (requestError.status === 409) await refresh();
+    }
+  };
+
+  const moderateReport = async (report, action, reason) => {
+    try {
+      await adminApi(`/admin/reports/${report.id}/moderation`, {
+        method: 'PATCH',
+        body: JSON.stringify({ action, reason }),
+      });
+      setNotice(action === 'flag' ? `${report.ref} was marked for additional review.` : `${report.ref} is no longer marked for additional review.`);
+      await refresh();
+    } catch (requestError) {
+      setError(requestError.message);
+      if (requestError.status === 409) await refresh();
+      throw requestError;
+    }
+  };
+
+  const archiveAsset = async (asset, reason) => {
+    try {
+      await adminApi(`/admin/assets/${asset.id}/archive`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      setNotice(`${asset.item} was archived. Its record and linked reports were preserved.`);
+      await refresh();
+    } catch (requestError) {
+      setError(requestError.message);
+      if (requestError.status === 409) await refresh();
+      throw requestError;
+    }
+  };
+
+  const openMatchReports = (match) => {
+    setFocusedReportIds([match.lost.id, match.found.id]);
+    setActive('reports');
+  };
+
+  const openCustomerMessage = (report) => {
+    setMessageReportId(report.id);
+    setActive('messages');
+  };
+  const openClaimReview = (claim) => {
+    if (!claim?.id) return;
+    setFocusedClaimId(claim.id);
+    setActive('claims');
+  };
+
+  const requestMatchConfirmation = async (match, reRequest = false) => {
+    try {
+      await adminApi('/admin/match-verifications', {
+        method: 'POST',
+        body: JSON.stringify({ lostId: match.lost.id, foundId: match.found.id, reRequest }),
+      });
+      setNotice(reRequest ? 'A new customer-confirmation request was sent.' : 'Customer confirmation was requested.');
+      await refresh();
+    } catch (requestError) {
+      setError(requestError.message);
+      if (requestError.status === 409) await refresh();
+    }
+  };
+
+  const reviewMatchConfirmation = async (verification) => {
+    try {
+      await adminApi(`/admin/match-verifications/${verification.id}/review`, { method: 'POST' });
+      setNotice('Customer confirmation was marked as reviewed. No claim or report status was changed.');
+      await refresh();
+    } catch (requestError) {
+      setError(requestError.message);
+      if (requestError.status === 409) await refresh();
     }
   };
 
@@ -139,7 +237,7 @@ export default function AdminDashboard() {
         <div className="admin-layout">
           <nav className="admin-nav" aria-label="Admin dashboard sections">
             {sections.map(([id, label, Icon]) => (
-              <button key={id} className={active === id ? 'active' : ''} onClick={() => setActive(id)}>
+              <button key={id} className={active === id ? 'active' : ''} onClick={() => { setActive(id); if (id === 'reports') setFocusedReportIds(null); }}>
                 <Icon size={17}/><span>{label}</span><ChevronRight size={14}/>
               </button>
             ))}
@@ -148,9 +246,12 @@ export default function AdminDashboard() {
             {active === 'overview' && <Overview data={data} onSelect={setActive}/>}
             {active === 'users' && <UserManagement data={data} onRoleChange={updateRole}/>}
             {active === 'organizations' && <OrganizationManagement data={data} onCreate={createOrganization} onUpdate={updateOrganization}/>}
-            {active === 'reports' && <ReportManagement reports={data.reports} onStatusChange={updateReport}/>}
-            {active === 'matches' && <MatchReview matches={matches}/>}
-            {active === 'claims' && <ClaimReview claims={data.claims} onRefresh={refresh}/>}
+            {active === 'reports' && <><EnhancedReportManagement reports={data.reports} onStatusChange={updateReport} onModerate={moderateReport} focusedReportIds={focusedReportIds} onClearFocus={() => setFocusedReportIds(null)}/><CustomerContactShortcut reports={data.reports} onContact={openCustomerMessage}/></>}
+            {active === 'assets' && <AssetManagement assets={data.assets || []} onArchive={archiveAsset}/>}
+            {active === 'matches' && <EnhancedMatchReview matches={matches} onOpenReports={openMatchReports}/>}
+            {active === 'confirmations' && <><MatchConfirmationCenter matches={matches} verifications={verifications} onRequest={requestMatchConfirmation} onReview={reviewMatchConfirmation} onOpenReports={openMatchReports} onOpenClaim={openClaimReview}/><MatchConfirmationHistory verifications={verifications} focusedVerificationId={focusedVerificationId} onOpenReports={openMatchReports} onOpenClaim={openClaimReview}/></>}
+            {active === 'messages' && <AdminMessageCenter reports={data.reports} initialReportId={messageReportId}/>}
+            {active === 'claims' && <ClaimReview claims={data.claims} focusedClaimId={focusedClaimId} onRefresh={refresh} onClearFocus={() => setFocusedClaimId('')}/>}
             {active === 'deposits' && <Deposits records={data.handover}/>}
             {active === 'analytics' && <Analytics data={data}/>}
             {active === 'audit' && <AuditLogs records={data.audits}/>}
@@ -209,25 +310,337 @@ function OrganizationManagement({ data, onCreate, onUpdate }) {
   return <><SectionHeading title="Organization Management" description="Add organizations and update their directory details." count={data.organizations.length}/><form className="panel admin-create-form" onSubmit={onCreate}><h3>Add an organization</h3><label>Name<input name="name" minLength="2" maxLength="120" required placeholder="Organization name"/></label><label>Type<input name="type" minLength="2" maxLength="60" required placeholder="College, office, transit hubâ€¦"/></label><button className="button button-dark button-small"><Plus size={15}/> Add organization</button></form><div className="admin-org-list">{data.organizations.map((org) => <form className="panel admin-org-form" key={org.id} onSubmit={(event) => onUpdate(event, org)}><Building2 size={18}/><label>Name<input name="name" defaultValue={org.name} required minLength="2" maxLength="120"/></label><label>Type<input name="type" defaultValue={org.type} required minLength="2" maxLength="60"/></label><button className="button button-light button-small">Save</button></form>)}</div>{data.organizations.length === 0 && <EmptyState title="No organizations yet" text="Create the first organization above."/>}</>;
 }
 
-function ReportManagement({ reports, onStatusChange }) {
-  const statuses = ['Submitted', 'Under Review', 'Potential Match', 'Verification Required', 'Approved for Collection', 'Recovered', 'Rejected', 'Closed', 'Disputed'];
-  return <><SectionHeading title="Lost & Found Reports" description="Review report status and keep records moving." count={reports.length}/><div className="panel admin-report-list">{reports.map((report) => <div className="admin-report-row" key={report.id}><div className="admin-report-kind">{report.type === 'lost' ? 'LOST' : 'FOUND'}</div><div className="admin-report-copy"><b>{report.item}</b><small>{report.ref} Â· {report.category} Â· {report.location}</small></div><span className={`status status-${report.status.toLowerCase().replaceAll(' ', '-')}`}>{report.status}</span><select aria-label={`Update ${report.ref} status`} value={report.status} onChange={(event) => onStatusChange(report, event.target.value)}>{statuses.map((status) => <option key={status}>{status}</option>)}</select></div>)}{reports.length === 0 && <EmptyState title="No reports" text="There are no reports in the current data store."/>}</div></>;
+function ReportManagement({ reports, onStatusChange, focusedReportIds, onClearFocus }) {
+  const focused = Array.isArray(focusedReportIds) && focusedReportIds.length > 0;
+  const visibleReports = focused ? reports.filter((report) => focusedReportIds.includes(report.id)) : reports;
+  return <><SectionHeading title="Lost & Found Reports" description="Review report status and keep records moving." count={visibleReports.length}/>{focused && <div className="notice admin-notice"><span>Reviewing the selected possible-match pair.</span><button className="text-link" type="button" onClick={onClearFocus}>Show all reports</button></div>}<div className="panel admin-report-list">{visibleReports.map((report) => { const transitions = getAllowedReportTransitions(report.status); return <div className="admin-report-row" key={report.id}><div className="admin-report-kind">{report.type === 'lost' ? 'LOST' : 'FOUND'}</div><div className="admin-report-copy"><b>{report.item}</b><small>{report.ref} Â· {report.category} Â· {report.location}</small></div><span className={`status status-${report.status.toLowerCase().replaceAll(' ', '-')}`}>{report.status}</span><select aria-label={`Update ${report.ref} status`} value={report.status} disabled={transitions.length === 0} onChange={(event) => onStatusChange(report, event.target.value)}><option value={report.status} disabled>{report.status}</option>{transitions.map((status) => <option key={status} value={status}>{status}</option>)}</select></div>; })}{visibleReports.length === 0 && <EmptyState title={focused ? "Selected reports are unavailable" : "No reports"} text={focused ? "Refresh the dashboard and review the available report records." : "There are no reports in the current data store."}/>}</div></>;
 }
 
-function MatchReview({ matches }) {
-  return <><SectionHeading title="AI Match Review" description="Candidate pairs from the configured heuristic matcher. Scores are not proof of ownership." count={matches.length}/><div className="admin-match-list">{matches.map((match) => <article className="panel admin-match" key={match.id}><div className="admin-match-score">{match.score}%<small>heuristic</small></div><div><b>{match.lost.item} â†” {match.found.item}</b><p>{match.reasons.join(' Â· ') || 'Limited matching details'}</p><small>{match.lost.ref} Â· {match.found.ref} Â· {match.found.location}</small></div></article>)}{matches.length === 0 && <EmptyState title="No candidate matches" text="Candidate pairs appear as compatible lost and found reports are submitted."/>}</div></>;
+function CustomerContactShortcut({ reports, onContact }) {
+  const contactable = reports.filter((report) => report.contactable);
+  if (contactable.length === 0) return null;
+  return <section className="panel admin-panel"><div className="panel-head"><div><h3>Contact a customer</h3><p>Open a customer-owned report conversation without exposing claim notes or staff-only records.</p></div></div><div className="split-actions">{contactable.slice(0, 6).map((report) => <button className="button button-light button-small" type="button" key={report.id} onClick={() => onContact(report)}><MessageCircle size={15}/> {report.ref}</button>)}</div></section>;
 }
 
-function ClaimReview({ claims, onRefresh }) {
+function AssetManagement({ assets, onArchive }) {
+  const [archiving, setArchiving] = useState(null);
+  const activeAssets = assets.filter((asset) => !asset.archived);
+  return <>
+    <SectionHeading title="Asset Management" description="Archive an item profile without deleting it or its linked report history." count={activeAssets.length}/>
+    <p className="admin-data-note"><ShieldCheck size={14}/> Private asset photos and ownership identifiers are not shown here. Archiving blocks new report links but preserves existing records.</p>
+    <div className="admin-asset-grid">{assets.map((asset) => <article className={`panel admin-asset-card ${asset.archived ? 'is-archived' : ''}`} key={asset.id}><span className="admin-asset-icon"><Package size={19}/></span><div><span className="eyebrow">{asset.archived ? 'ARCHIVED' : asset.category}</span><h3>{asset.item}</h3><p>{asset.brand || asset.color || 'No public item detail recorded'}</p><small>Owner: {asset.owner?.name || 'Unavailable'}</small><small>{asset.linkedReports.length ? `${asset.linkedReports.length} linked report${asset.linkedReports.length === 1 ? '' : 's'} preserved` : 'No linked reports'}</small></div>{asset.archived ? <span className="status">Archived</span> : <button className="button button-light button-small" type="button" onClick={() => setArchiving(asset)}><Archive size={14}/>Archive</button>}</article>)}{assets.length === 0 && <EmptyState title="No item profiles" text="Asset records will appear here when customers create them."/>}</div>
+    {archiving && <ArchiveAssetModal asset={archiving} onClose={() => setArchiving(null)} onArchive={onArchive}/>}
+  </>;
+}
+
+function ArchiveAssetModal({ asset, onClose, onArchive }) {
+  const [reason, setReason] = useState('');
   const [error, setError] = useState('');
-  const review = async (claim, status) => {
-    setError('');
-    try {
-      await adminApi(`/claims/${claim.id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
-      await onRefresh();
-    } catch (requestError) { setError(requestError.message); }
+  const [saving, setSaving] = useState(false);
+  const submit = async (event) => {
+    event.preventDefault();
+    if (reason.trim().length < 8) { setError('Enter an archive reason of at least 8 characters.'); return; }
+    if (!window.confirm(`Archive “${asset.item}”? The profile and any linked reports will remain preserved.`)) return;
+    setSaving(true); setError('');
+    try { await onArchive(asset, reason.trim()); onClose(); }
+    catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
   };
-  return <><SectionHeading title="Ownership Verification" description="Review private claimant notes and record a human decision." count={claims.length}/>{error && <div className="notice">{error}</div>}<div className="admin-claim-list">{claims.map((claim) => <article className="panel admin-claim" key={claim.id}><div><span className="eyebrow">{claim.status.toUpperCase()}</span><p>{claim.note || 'No private note was provided.'}</p><small>Submitted {new Date(claim.createdAt).toLocaleString()}</small></div><select aria-label="Record claim decision" value={claim.status} onChange={(event) => review(claim, event.target.value)}><option value="Pending human review">Pending human review</option><option value="Additional Evidence Requested">Request evidence</option><option value="Approved for Collection">Approve collection</option><option value="Rejected">Reject</option><option value="Disputed">Mark disputed</option></select></article>)}{claims.length === 0 && <EmptyState title="No ownership claims" text="Submitted review requests will appear here."/>}</div></>;
+  return <div className="modal-shade" role="presentation" onClick={() => !saving && onClose()}><form className="modal" onClick={(event) => event.stopPropagation()} onSubmit={submit}><button className="modal-close" type="button" onClick={onClose} disabled={saving} aria-label="Close archive form"><X size={18}/></button><span className="modal-icon"><Archive/></span><span className="eyebrow">ADMIN ASSET ARCHIVE</span><h2>Archive {asset.item}</h2><p>This is reversible at the data level: no file, report, claim, message, or audit record will be deleted. The owner will receive a neutral notification.</p>{error && <div className="notice">{error}</div>}<label>Private archive reason<textarea required minLength="8" maxLength="1000" rows="4" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Record the factual reason for archiving this profile."/></label><button className="button button-dark full" disabled={saving}>{saving && <LoaderCircle className="spin" size={15}/>}Archive item profile</button></form></div>;
+}
+
+function MatchReview({ matches, onOpenReports }) {
+  return <><SectionHeading title="Possible Matches" description="Possible Match — Admin Verification Required. A candidate is never proof of ownership or approval." count={matches.length}/><div className="admin-match-list">{matches.map((match) => <article className="panel admin-match" key={match.id}><div className="admin-match-score">{match.strength}<small>rule-based lead</small></div><div><span className="eyebrow">{match.label}</span><b>{match.lost.item} â†” {match.found.item}</b><p>{match.reasons.join(' Â· ') || 'Limited matching details'}</p><small>Lost: {match.lost.ref} ({match.lost.id}) Â· {match.lost.category} Â· {match.lost.location} Â· {match.lost.date}</small><small>Found: {match.found.ref} ({match.found.id}) Â· {match.found.category} Â· {match.found.location} Â· {match.found.date}</small><button className="button button-light button-small" type="button" onClick={() => onOpenReports(match)}><FileText size={15}/> Open both reports</button></div></article>)}{matches.length === 0 && <EmptyState title="No possible matches" text="Candidate pairs appear only when active lost and found reports have strong, explainable similarities."/>}</div></>;
+}
+
+function EnhancedReportManagement({ reports, onStatusChange, onModerate, focusedReportIds, onClearFocus }) {
+  const [query, setQuery] = useState('');
+  const [type, setType] = useState('all');
+  const [moderating, setModerating] = useState(null);
+  const focused = Array.isArray(focusedReportIds) && focusedReportIds.length > 0;
+  const scope = focused ? reports.filter((report) => focusedReportIds.includes(report.id)) : reports;
+  const visible = scope.filter((report) => {
+    const haystack = `${report.item} ${report.ref} ${report.category} ${report.location} ${report.status}`.toLowerCase();
+    return (type === 'all' || report.type === type) && haystack.includes(query.trim().toLowerCase());
+  });
+  return <>
+    <SectionHeading title="Lost & Found Reports" description="Search live report records, review their images, and use only valid status transitions." count={visible.length}/>
+    <div className="operational-toolbar"><div className="admin-report-filters"><label className="admin-report-filter">Report type<select value={type} onChange={(event) => setType(event.target.value)}><option value="all">All reports</option><option value="lost">Lost reports</option><option value="found">Found reports</option></select></label><label className="operational-search"><span className="sr-only">Search reports</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search reports"/></label></div>{focused && <div className="notice admin-notice"><span>Reviewing the selected possible-match pair.</span><button className="text-link" type="button" onClick={onClearFocus}>Show all reports</button></div>}</div>
+    <div className="panel admin-report-list">{visible.map((report) => {
+      const transitions = getAllowedReportTransitions(report.status);
+      const flagged = report.moderation?.state === 'suspicious';
+      return <div className="admin-report-row admin-report-row-rich" key={report.id}><ReportImage report={report}/><div className="admin-report-kind">{report.type === 'lost' ? 'LOST' : 'FOUND'}</div><div className="admin-report-copy"><b>{report.item}</b><small>{report.ref} · {report.category} · {report.location} · {report.date}</small>{flagged && <small className="admin-moderation-flag"><Flag size={12}/>Additional review</small>}</div><span className={`status status-${report.status.toLowerCase().replaceAll(' ', '-')}`}>{report.status}</span><select aria-label={`Update ${report.ref} status`} value={report.status} disabled={transitions.length === 0} onChange={(event) => onStatusChange(report, event.target.value)}><option value={report.status} disabled>{report.status}</option>{transitions.map((status) => <option key={status} value={status}>{status}</option>)}</select><button className="button button-light button-small" type="button" onClick={() => setModerating(report)}><Flag size={14}/>{flagged ? 'Review flag' : 'Mark suspicious'}</button></div>;
+    })}{visible.length === 0 && <EmptyState title={query ? 'No matching reports' : focused ? 'Selected reports are unavailable' : 'No reports'} text={query ? 'Try a different report reference, item, location, or status.' : 'Refresh the dashboard and review the available report records.'}/>}</div>
+    {moderating && <ReportModerationModal report={moderating} onClose={() => setModerating(null)} onSave={onModerate}/>}
+  </>;
+}
+
+function ReportModerationModal({ report, onClose, onSave }) {
+  const flagged = report.moderation?.state === 'suspicious';
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const submit = async (event) => {
+    event.preventDefault();
+    if (reason.trim().length < 8) { setError('Enter a review reason of at least 8 characters.'); return; }
+    if (!flagged && !window.confirm('Mark this report for additional review? This pauses new matching and claim requests without deleting the report.')) return;
+    setSaving(true); setError('');
+    try { await onSave(report, flagged ? 'clear' : 'flag', reason.trim()); onClose(); }
+    catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  };
+  return <div className="modal-shade" role="presentation" onClick={() => !saving && onClose()}><form className="modal" onClick={(event) => event.stopPropagation()} onSubmit={submit}><button className="modal-close" type="button" onClick={onClose} disabled={saving} aria-label="Close moderation form"><X size={18}/></button><span className="modal-icon"><Flag/></span><span className="eyebrow">ADMIN MODERATION</span><h2>{flagged ? 'Clear additional review flag' : 'Mark report for additional review'}</h2><p>{flagged ? 'Clear the flag only after resolving the concern. The reason stays in the private administrator audit trail.' : 'This is reversible and preserves the report, its messages, and any existing claim history. New matching and claim requests are paused.'}</p>{flagged && report.moderation?.reason && <p className="admin-private-reason">Current private reason: {report.moderation.reason}</p>}{error && <div className="notice">{error}</div>}<label>Private review reason<textarea required minLength="8" maxLength="1000" rows="4" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Record the factual reason for this moderation action."/></label><button className="button button-dark full" disabled={saving}>{saving && <LoaderCircle className="spin" size={15}/>} {flagged ? 'Clear flag' : 'Mark for review'}</button></form></div>;
+}
+
+function EnhancedMatchReview({ matches, onOpenReports }) {
+  return <>
+    <SectionHeading title="Possible Matches" description="Review both reports before requesting customer confirmation. A candidate is never proof of ownership or approval." count={matches.length}/>
+    <div className="admin-match-list">{matches.map((match) => <article className="panel admin-match admin-match-rich" key={match.id}><div className="admin-match-score">{match.strength}<small>rule-based lead</small></div><div className="admin-match-pair"><div><span className="eyebrow">LOST REPORT</span><ReportImage report={match.lost}/><b>{match.lost.item}</b><small>{match.lost.ref} · {match.lost.category} · {match.lost.location}</small></div><ArrowRight aria-hidden="true" size={18}/><div><span className="eyebrow">FOUND REPORT</span><ReportImage report={match.found}/><b>{match.found.item}</b><small>{match.found.ref} · {match.found.category} · {match.found.location}</small></div></div><div><p>{match.reasons.join(' · ') || 'Limited matching details'}</p>{match.cautions?.length > 0 && <p className="admin-match-cautions">Review notes: {match.cautions.join(' ')}</p>}<p className="admin-match-cautions">{match.limitations}</p><button className="button button-light button-small" type="button" onClick={() => onOpenReports(match)}><FileText size={15}/> Open both reports</button></div></article>)}{matches.length === 0 && <EmptyState title="No possible matches" text="Candidate pairs appear only when active lost and found reports have strong, explainable similarities."/>}</div>
+  </>;
+}
+
+function MatchConfirmationCenter({ matches, verifications, onRequest, onReview, onOpenReports, onOpenClaim }) {
+  const newestFor = (match) => verifications.filter((verification) => verification.lost?.id === match.lost.id && verification.found?.id === match.found.id).sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt))[0];
+  return <><SectionHeading title="Customer confirmations" description="Request confirmation only from the lost-report owner. A response is a lead for review, never a claim approval." count={matches.length}/><div className="admin-match-list">{matches.map((match) => {
+    const verification = newestFor(match);
+    const pending = verification?.status === 'Pending customer confirmation';
+    const readyForReview = ['Confirmed by customer', 'Rejected by customer', 'Help requested by customer'].includes(verification?.status);
+    return <article className="panel admin-match" key={match.id}><div className="admin-match-score"><Sparkles size={20}/><small>customer check</small></div><div><span className="eyebrow">{verification?.status || 'NOT REQUESTED'}</span><b>{match.lost.item} ↔ {match.found.item}</b><p>{verification ? `Request sent ${new Date(verification.requestedAt).toLocaleString()} to ${verification.owner?.name || 'the lost-report owner'} (user ID ${verification.owner?.id || 'unavailable'}).` : 'Ask the owner of the lost report to review this possible match without revealing found-item identifiers.'}</p><small>Lost report: {match.lost.ref} · {match.lost.item} · ID {match.lost.id}</small><small>Found report: {match.found.ref} · {match.found.item} · ID {match.found.id}</small>{verification && <><small>Customer response: {verification.response === 'yes' ? 'This may be my item' : verification.response === 'no' ? 'This is not my item' : verification.response === 'help' ? 'Help requested' : 'Awaiting customer response'}.</small><small>Next action: {pending ? 'Wait for the customer response.' : readyForReview ? 'Review the response; it does not approve a claim.' : verification.status === 'Admin reviewed' ? 'A further request requires an intentional re-request.' : 'Review the request history.'}</small>{verification.claim && <small>Related claim: {verification.claim.id} · {verification.claim.status}</small>}</>}<div className="split-actions"><button className="button button-light button-small" type="button" onClick={() => onOpenReports(match)}><FileText size={15}/> Open reports</button>{verification?.claim && <button className="button button-light button-small" type="button" onClick={() => onOpenClaim(verification.claim)}><FileCheck2 size={15}/> Open ownership review</button>}{!verification && <button className="button button-dark button-small" type="button" onClick={() => onRequest(match)}><MessageCircle size={15}/> Request customer confirmation</button>}{pending && <button className="button button-light button-small" type="button" disabled>Customer response pending</button>}{readyForReview && <button className="button button-dark button-small" type="button" onClick={() => onReview(verification)}><Check size={15}/> Mark response reviewed</button>}{verification?.status === 'Admin reviewed' && <button className="button button-light button-small" type="button" onClick={() => onRequest(match, true)}><RefreshCw size={15}/> Send a new request</button>}</div></div></article>;
+  })}{matches.length === 0 && <EmptyState title="No eligible possible matches" text="Only currently eligible, explainable matching pairs can be sent for customer confirmation."/>}</div></>;
+}
+
+function MatchConfirmationHistory({ verifications, focusedVerificationId = '', onOpenReports, onOpenClaim }) {
+  const visible = focusedVerificationId ? verifications.filter((verification) => verification.id === focusedVerificationId) : verifications;
+  return <section className="panel admin-panel"><SectionHeading title="Confirmation request history" description="A customer response remains a review lead; it does not change claim or collection status." count={visible.length}/><div className="admin-audit-list">{visible.map((verification) => <div className="admin-audit-row" key={verification.id} id={`verification-${verification.id}`}><span><MessageCircle size={15}/></span><div><b>{verification.lost?.ref || 'Lost report'} · {verification.status}</b><small>Customer: {verification.owner?.name || 'Unavailable'} · user ID {verification.owner?.id || 'Unavailable'}</small><small>Item: {verification.lost?.item || 'Lost item'} ({verification.lost?.id || 'Unavailable'}) ↔ {verification.found?.item || 'Found item'} ({verification.found?.id || 'Unavailable'})</small><small>{verification.history.map((entry) => `${entry.status} (${new Date(entry.at).toLocaleDateString()})`).join(' → ')}</small>{verification.claim && <small>Related claim: {verification.claim.id} · {verification.claim.status}</small>}<div className="split-actions"><button className="text-link" type="button" onClick={() => onOpenReports({ lost: verification.lost, found: verification.found })}>Open reports</button>{verification.claim && <button className="text-link" type="button" onClick={() => onOpenClaim(verification.claim)}>Open ownership review</button>}</div></div></div>)}{visible.length === 0 && <EmptyState title={focusedVerificationId ? 'That confirmation request is unavailable' : 'No requests sent'} text={focusedVerificationId ? 'It may have been removed or is not available to your account.' : 'Request history will appear after an eligible possible match is sent for the lost-report owner.'}/>}</div></section>;
+}
+
+function AdminMessageCenter({ reports, initialReportId = '' }) {
+  const selectedReportIdRef = useRef('');
+  const [conversation, setConversation] = useState(null);
+  const [conversations, setConversations] = useState(null);
+  const [draft, setDraft] = useState('');
+  const [attachment, setAttachment] = useState(null);
+  const [loading, setLoading] = useState('');
+  const [sending, setSending] = useState(false);
+  const [deleting, setDeleting] = useState('');
+  const [error, setError] = useState('');
+  const refreshConversations = useCallback(async ({ background = false } = {}) => {
+    try {
+      const result = await adminApi('/admin/messages');
+      setConversations(result.conversations || []);
+      return result.conversations || [];
+    } catch (requestError) {
+      if (!background) setError(requestError.message);
+      return null;
+    }
+  }, []);
+  const conversationEntries = useMemo(() => conversations ?? reports
+    .filter((report) => report.contactable)
+    .map((report) => ({ report, latestMessage: null, unreadCount: 0 })), [conversations, reports]);
+  const contactableReports = useMemo(() => conversationEntries.map((entry) => entry.report), [conversationEntries]);
+  const loadConversation = useCallback(async (reportId, { markRead = false, background = false } = {}) => {
+    if (!background) {
+      setLoading(reportId);
+      setError('');
+    }
+    try {
+      if (markRead) await adminApi(`/reports/${reportId}/messages/read`, { method: 'POST' });
+      const nextConversation = await adminApi(`/reports/${reportId}/messages`);
+      // Only the currently selected report can update the panel. A slower
+      // request for a previous customer must never replace a newer selection.
+      if (canApplyConversationResponse(selectedReportIdRef.current, reportId)) setConversation(nextConversation);
+      return nextConversation;
+    } catch (requestError) {
+      if (!background && selectedReportIdRef.current === reportId) setError(requestError.message);
+      return null;
+    } finally {
+      if (!background && selectedReportIdRef.current === reportId) setLoading('');
+    }
+  }, []);
+  const openConversation = useCallback(async (report) => {
+    selectedReportIdRef.current = report.id;
+    setError(''); setConversation(null); setDraft(''); setAttachment(null);
+    try {
+      await loadConversation(report.id, { markRead: true });
+      await refreshConversations({ background: true });
+    } catch (requestError) {
+      if (selectedReportIdRef.current === report.id) setError(requestError.message);
+    }
+  }, [loadConversation, refreshConversations]);
+  useEffect(() => { refreshConversations(); }, [refreshConversations]);
+  useEffect(() => {
+    if (!initialReportId || selectedReportIdRef.current === initialReportId) return;
+    const report = contactableReports.find((entry) => entry.id === initialReportId);
+    if (report) openConversation(report);
+    else setError('That conversation is unavailable.');
+  }, [contactableReports, conversation?.report?.id, initialReportId, openConversation]);
+  useEffect(() => {
+    const reportId = conversation?.report?.id;
+    const poll = () => {
+      if (document.visibilityState === 'hidden') return;
+      refreshConversations({ background: true });
+      if (reportId) loadConversation(reportId, { background: true });
+    };
+    const timer = window.setInterval(poll, 8_000);
+    return () => window.clearInterval(timer);
+  }, [conversation?.report?.id, loadConversation, refreshConversations]);
+  const send = async () => {
+    const body = draft.trim();
+    if ((!body && !attachment) || !conversation) return;
+    const reportId = conversation.report.id;
+    setSending(true); setError('');
+    try {
+      const payload = attachment ? new FormData() : null;
+      if (payload) {
+        payload.append('body', body);
+        payload.append('attachment', attachment);
+      }
+      await adminApi(`/reports/${reportId}/messages`, { method: 'POST', body: payload || JSON.stringify({ body }) });
+      if (selectedReportIdRef.current === reportId) {
+        setDraft(''); setAttachment(null);
+        await loadConversation(reportId, { background: true });
+      }
+      await refreshConversations({ background: true });
+    } catch (requestError) {
+      if (selectedReportIdRef.current === reportId) setError(requestError.message);
+    }
+    finally { setSending(false); }
+  };
+  const deleteMessage = async (message) => {
+    if (!conversation || message.senderRole !== 'admin' || message.deleted || !window.confirm('Remove this message for both participants? The message content and attachment will no longer be available.')) return;
+    setDeleting(message.id); setError('');
+    try {
+      const result = await adminApi(`/messages/${message.id}`, { method: 'DELETE' });
+      if (selectedReportIdRef.current === message.reportId) {
+        setConversation((current) => current?.report?.id === message.reportId
+          ? { ...current, messages: current.messages.map((entry) => entry.id === message.id ? result.message : entry) }
+          : current);
+      }
+      await refreshConversations({ background: true });
+    } catch (requestError) { setError(requestError.message); }
+    finally { setDeleting(''); }
+  };
+  const resizeComposer = (event) => {
+    const textarea = event.currentTarget;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 208)}px`;
+  };
+  return <>
+    <SectionHeading title="Customer messages" description="Contact the verified owner of a report. Messages refresh automatically while this page is visible. Keep internal claim notes and operational details out of messages." count={contactableReports.length}/>
+    {error && <div className="notice">{error}</div>}
+    <div className="admin-message-workspace">
+      <section className="panel admin-panel">
+        <h3>Contact a customer</h3>
+        <p>Select a customer-owned report to view its conversation.</p>
+        <div className="admin-audit-list">
+          {conversationEntries.map((entry) => <button className="admin-audit-row" type="button" key={entry.report.id} onClick={() => openConversation(entry.report)} disabled={loading === entry.report.id} aria-pressed={conversation?.report?.id === entry.report.id}>
+            <span><MessageCircle size={15}/></span><div><b>{entry.report.owner?.name || 'Customer'} · {entry.report.item}</b><small>{entry.report.ref} · {entry.latestMessage ? `${entry.latestMessage.senderRole === 'admin' ? 'You' : 'Customer'}: ${entry.latestMessage.deleted ? 'Message removed' : entry.latestMessage.body || 'Image attachment'}` : 'No messages yet'}</small>{entry.unreadCount > 0 && <small>{entry.unreadCount} unread customer message{entry.unreadCount === 1 ? '' : 's'}</small>}</div><ChevronRight size={15}/>
+          </button>)}
+        </div>
+        {contactableReports.length === 0 && <EmptyState title="No customer-owned reports" text="Customer conversations become available for reports owned by a customer account."/>}
+      </section>
+      {loading && !conversation && <section className="panel admin-panel admin-loading"><LoaderCircle className="spin"/> Loading this customer conversation…</section>}
+      {conversation && <section className="panel admin-panel">
+        <div className="panel-head"><div className="conversation-report-heading"><ConversationReportImage report={conversation.report}/><div><h3>Message customer</h3><p>{conversation.report.ref} · {conversation.report.item} · {conversation.report.owner?.name || 'Customer'}</p></div></div></div>
+        <div className="customer-message-history">
+          {conversation.messages.length ? conversation.messages.map((message) => <div className={`customer-message ${message.senderRole === 'admin' ? 'mine' : 'admin'}`} key={message.id}>
+            <b>{message.senderRole === 'admin' ? 'You' : 'Customer'}</b>
+            {message.deleted ? <p className="message-deleted">Message removed by sender.</p> : <>{message.body && <p>{message.body}</p>}<SecureMessageAttachment message={message}/></>}
+            <div className="message-meta"><small>{new Date(message.createdAt).toLocaleString()}{message.senderRole === 'admin' && message.readAt ? ' · Read' : ''}</small>{message.senderRole === 'admin' && !message.deleted && <button className="text-link message-delete" type="button" disabled={deleting === message.id} onClick={() => deleteMessage(message)}>{deleting === message.id ? 'Removing…' : <><Trash2 size={13}/> Unsend</>}</button>}</div>
+          </div>) : <EmptyState title="No messages yet" text="Start with a clear update about this report."/>}
+        </div>
+        <label>Message<textarea className="message-composer-input" maxLength="1500" rows="3" value={draft} onChange={(event) => setDraft(event.target.value)} onInput={resizeComposer} placeholder="Write a customer-facing update. Do not include private claim notes."/></label>
+        <div className="message-compose-actions">
+          <ImageAttachmentPicker file={attachment} onSelect={setAttachment} onRemove={() => setAttachment(null)} disabled={sending}/>
+          <button className="button button-dark button-small" type="button" disabled={sending || (!draft.trim() && !attachment)} onClick={send}>{sending ? <LoaderCircle className="spin" size={15}/> : <MessageCircle size={15}/>} {sending ? 'Sending…' : 'Send message'}</button>
+        </div>
+      </section>}
+    </div>
+  </>;
+}
+
+/* Legacy duplicate retained only in the working-tree history; the active
+   AdminMessageCenter above is the reviewed attachment-enabled implementation. */
+/*
+function EnhancedAdminMessageCenter({ reports, initialReportId = '' }) {
+  const [conversation, setConversation] = useState(null);
+  const [draft, setDraft] = useState('');
+  const [attachment, setAttachment] = useState(null);
+  const [loading, setLoading] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const contactableReports = reports.filter((report) => report.contactable);
+  const openConversation = async (report) => {
+    setLoading(report.id); setError(''); setConversation(null); setDraft(''); setAttachment(null);
+    try {
+      await adminApi(`/reports/${report.id}/messages/read`, { method: 'POST' });
+      setConversation(await adminApi(`/reports/${report.id}/messages`));
+    } catch (requestError) { setError(requestError.message); }
+    finally { setLoading(''); }
+  };
+  useEffect(() => {
+    if (!initialReportId || conversation?.report?.id === initialReportId || loading) return;
+    const report = contactableReports.find((entry) => entry.id === initialReportId);
+    if (report) openConversation(report);
+    else setError('That conversation is unavailable.');
+  }, [initialReportId, reports]);
+  const send = async () => {
+    const body = draft.trim();
+    if ((!body && !attachment) || !conversation) return;
+    setSending(true); setError('');
+    try {
+      const payload = attachment ? new FormData() : null;
+      if (payload) {
+        payload.append('body', body);
+        payload.append('attachment', attachment);
+      }
+      await adminApi(`/reports/${conversation.report.id}/messages`, { method: 'POST', body: payload || JSON.stringify({ body }) });
+      setDraft(''); setAttachment(null);
+      setConversation(await adminApi(`/reports/${conversation.report.id}/messages`));
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSending(false); }
+  };
+  return <><SectionHeading title="Customer messages" description="Contact the verified owner of a report. Keep internal claim notes and operational details out of messages." count={contactableReports.length}/>{error && <div className="notice">{error}</div>}<div className="admin-content-grid"><section className="panel admin-panel"><h3>Contact a customer</h3><p>Select a customer-owned report to view its conversation.</p><div className="admin-audit-list">{contactableReports.map((report) => <button className="admin-audit-row" type="button" key={report.id} onClick={() => openConversation(report)} disabled={loading === report.id}><span><MessageCircle size={15}/></span><div><b>{report.item}</b><small>{report.ref} · {report.status}</small></div><ChevronRight size={15}/></button>)}</div>{contactableReports.length === 0 && <EmptyState title="No customer-owned reports" text="Customer conversations become available for reports owned by a customer account."/></section>{conversation && <section className="panel admin-panel"><div className="panel-head"><div className="conversation-report-heading"><ConversationReportImage report={conversation.report}/><div><h3>Message customer</h3><p>{conversation.report.ref} · {conversation.report.item} · {conversation.report.owner?.name || 'Customer'}</p></div></div></div><div className="customer-message-history">{conversation.messages.length ? conversation.messages.map((message) => <div className={`customer-message ${message.senderRole === 'admin' ? 'mine' : 'admin'}`} key={message.id}><b>{message.senderRole === 'admin' ? 'You' : 'Customer'}</b>{message.body && <p>{message.body}</p>}<SecureMessageAttachment message={message}/><small>{new Date(message.createdAt).toLocaleString()}{message.senderRole === 'admin' && message.readAt ? ' · Read' : ''}</small></div>) : <EmptyState title="No messages yet" text="Start with a clear update about this report."/>}</div><label>Message<textarea maxLength="1500" rows="4" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Write a customer-facing update. Do not include private claim notes."/></label><div className="message-compose-actions"><ImageAttachmentPicker file={attachment} onSelect={setAttachment} onRemove={() => setAttachment(null)} disabled={sending}/><button className="button button-dark button-small" type="button" disabled={sending || (!draft.trim() && !attachment)} onClick={send}>{sending ? <LoaderCircle className="spin" size={15}/> : <MessageCircle size={15}/>} {sending ? 'Sending…' : 'Send message'}</button></div></section>}</div></>;
+}
+*/
+
+function ClaimReviewReportMedia({ lostReport, foundReport }) {
+  return <div className="claim-review-media" aria-label="Report images for ownership review">
+    <figure><ReportImage report={lostReport}/><figcaption>Lost report image</figcaption></figure>
+    <figure><ReportImage report={foundReport}/><figcaption>Found report image</figcaption></figure>
+  </div>;
+}
+
+function ClaimReview({ claims, focusedClaimId = '', onRefresh, onClearFocus }) {
+  const [error, setError] = useState('');
+  const [notes, setNotes] = useState({});
+  const [loadingNote, setLoadingNote] = useState('');
+  const [verificationByClaim, setVerificationByClaim] = useState({});
+  const [reviewing, setReviewing] = useState('');
+  const verificationFor = (claimId) => verificationByClaim[claimId] || newOwnershipVerification();
+  const updateVerification = (claimId, verification) => setVerificationByClaim((current) => ({ ...current, [claimId]: verification }));
+  const review = async (claim, status) => {
+    const verification = verificationFor(claim.id);
+    if (status === 'Approved for Collection' && !window.confirm('Confirm that you personally completed the ownership checklist. This will approve collection, but will not mark the item recovered.')) return;
+    setError('');
+    setReviewing(claim.id);
+    try {
+      await adminApi(`/claims/${claim.id}`, { method: 'PATCH', body: JSON.stringify({ status, verification }) });
+      setVerificationByClaim((current) => { const next = { ...current }; delete next[claim.id]; return next; });
+      await onRefresh();
+    } catch (requestError) { setError(requestError.message); if (requestError.status === 409) await onRefresh(); }
+    finally { setReviewing(''); }
+  };
+  const viewNote = async (claim) => {
+    setError(''); setLoadingNote(claim.id);
+    try {
+      const result = await adminApi(`/admin/claims/${claim.id}/private-note`);
+      setNotes((current) => ({ ...current, [claim.id]: result.note }));
+    } catch (requestError) { setError(requestError.message); }
+    finally { setLoadingNote(''); }
+  };
+  const visibleClaims = focusedClaimId ? claims.filter((claim) => claim.id === focusedClaimId) : claims;
+  return <><SectionHeading title="Ownership Verification" description="Only an authorized reviewer can decide a claim after recording a genuine ownership check. Match, chat, and photo activity never approve collection." count={visibleClaims.length}/>{focusedClaimId && <div className="notice admin-notice"><span>Reviewing the claim linked to a customer-confirmation request.</span><button className="text-link" type="button" onClick={onClearFocus}>Show all claims</button></div>}{error && <div className="notice">{error}</div>}<div className="admin-claim-list">{visibleClaims.map((claim) => { const transitions = getAllowedClaimTransitions(claim.status); const hasNote = Object.prototype.hasOwnProperty.call(notes, claim.id); const verification = verificationFor(claim.id); const latestActivity = claim.activity?.at(-1); return <article className="panel admin-claim" key={claim.id} id={`claim-${claim.id}`}><div><span className="eyebrow">{claim.status.toUpperCase()}</span><b>Claim {claim.id}</b><small>Claimant: {claim.claimant?.name || 'Unavailable'} · user ID {claim.claimant?.id || 'Unavailable'}</small><small>Lost: {claim.lostReport?.item || 'Unavailable'} ({claim.lostReport?.ref || claim.lostId}) · Found: {claim.foundReport?.item || 'Unavailable'} ({claim.foundReport?.ref || claim.foundId})</small><small>Submitted {new Date(claim.createdAt).toLocaleString()}{latestActivity?.at ? ` · Latest activity: ${latestActivity.status} on ${new Date(latestActivity.at).toLocaleString()}` : ''}</small><ClaimReviewReportMedia lostReport={claim.lostReport} foundReport={claim.foundReport}/>{hasNote ? <p>{notes[claim.id] || 'No private note was provided.'}</p> : <button type="button" className="text-link" onClick={() => viewNote(claim)} disabled={loadingNote === claim.id}>{loadingNote === claim.id ? 'Opening note…' : 'View private note'}</button>}</div>{transitions.length > 0 && <><OwnershipVerificationChecklist value={verification} onChange={(next) => updateVerification(claim.id, next)} approving={transitions.includes('Approved for Collection')} disabled={reviewing === claim.id}/><div className="split-actions">{transitions.map((status) => <button type="button" className={status === 'Approved for Collection' ? 'button button-dark button-small' : 'button button-light button-small'} key={status} onClick={() => review(claim, status)} disabled={reviewing === claim.id}>{reviewing === claim.id ? 'Saving…' : status === 'Approved for Collection' ? 'Approve for collection' : status === 'Rejected' ? 'Reject claim' : 'Mark disputed'}</button>)}</div></>}</article>; })}{visibleClaims.length === 0 && <EmptyState title={focusedClaimId ? 'That claim is unavailable' : 'No ownership claims'} text={focusedClaimId ? 'Refresh and return to the confirmation request.' : 'Submitted review requests will appear here.'}/>}</div></>;
 }
 
 function Deposits({ records = [] }) {

@@ -3,3 +3,5 @@ dist/
 .env
 data/db.json
 uploads/*
+private-message-uploads/
+private-asset-uploads/

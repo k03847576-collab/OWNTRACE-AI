@@ -72,7 +72,13 @@ All endpoints use `/api`. Authenticated endpoints expect `Authorization: Bearer 
 | POST/PATCH | `/admin/organizations`, `/admin/organizations/:id` | Admin-only organization create and edit |
 | PATCH | `/claims/:id` | Staff/admin ownership decision with organization scope enforced for staff |
 
-`npm run admin:create` securely bootstraps the first admin from an interactive terminal. There is no `npm test` script in this project; backend authorization and admin setup were smoke-tested manually.
+`npm run admin:create` securely bootstraps the first admin from an interactive terminal. Run `npm test` for the local regression suite; use the interactive administrator commands only from a trusted terminal.
+
+## PostgreSQL/Supabase preparation
+
+`npm test` now runs the local repository, authorization, import-planning, private-image policy, and PostgreSQL-adapter unit/API regression tests without loading `.env`, `data/db.json`, or uploads. The running application remains in JSON mode unless a future, separately approved route-level PostgreSQL cutover is completed.
+
+Versioned SQL and RLS policy files are prepared under `database/migrations/`; they have **not** been applied to Supabase or any other database. The server refuses `PERSISTENCE_MODE=postgres` rather than falling back to JSON until that cutover has been reviewed. See [the PostgreSQL integration guide](docs/postgres-integration.md) for the staging sequence, dry-run import planning, backup procedure, and approval gates.
 
 ## Data and safety
 

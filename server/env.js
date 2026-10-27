@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 // Process-manager values still take precedence over values in this file.
 export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const envPath = path.join(projectRoot, '.env');
-if (fs.existsSync(envPath)) {
+// Tests and non-production tooling can opt out so they never touch a developer's
+// local environment file. Normal application startup remains unchanged.
+if (process.env.OWNTRACE_SKIP_ENV_FILE !== 'true' && fs.existsSync(envPath)) {
   for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
     const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
     if (!match || match[1] in process.env) continue;
