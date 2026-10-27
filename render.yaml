@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: owntrace-ai
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PERSISTENCE_MODE
+        value: mongodb
+      - key: MONGODB_DB_NAME
+        value: owntrace
+      - key: DEMO_MODE
+        value: "false"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false
