@@ -17,7 +17,11 @@
     "admin:create": "node server/create-admin.js",
     "admin:reset-password": "node server/reset-admin-password.js"
   },
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "dependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "express": "^4.21.2",
@@ -32,11 +36,10 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.1",
+    "vite": "^6.0.5",
     "zod": "^3.24.1"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "^4.3.4",
-    "concurrently": "^9.1.2",
-    "vite": "^6.0.5"
+    "concurrently": "^9.1.2"
   }
 }
