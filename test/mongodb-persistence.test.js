@@ -240,6 +240,20 @@ test('resolvePersistenceConfig validates mongodb mode and settings', () => {
   assert.equal(customConfig.pool.min, 5);
 });
 
+test('resolvePersistenceConfig auto-encodes raw special characters in MongoDB URI', () => {
+  const rawWithAt = resolvePersistenceConfig({
+    PERSISTENCE_MODE: 'mongodb',
+    MONGODB_URI: 'mongodb+srv://khushi_mongo_db:khushi@12345@cluster0.tqq0ez3.mongodb.net/',
+  });
+  assert.equal(rawWithAt.connectionString, 'mongodb+srv://khushi_mongo_db:khushi%4012345@cluster0.tqq0ez3.mongodb.net/');
+
+  const alreadyEncoded = resolvePersistenceConfig({
+    PERSISTENCE_MODE: 'mongodb',
+    MONGODB_URI: 'mongodb+srv://khushi_mongo_db:khushi%4012345@cluster0.tqq0ez3.mongodb.net/?retryWrites=true&w=majority',
+  });
+  assert.equal(alreadyEncoded.connectionString, 'mongodb+srv://khushi_mongo_db:khushi%4012345@cluster0.tqq0ez3.mongodb.net/?retryWrites=true&w=majority');
+});
+
 // --- MongoDB Admin Password Reset Tests ---
 
 test('resetAdminPasswordInMongo rejects when no admin matches the specified email', async () => {

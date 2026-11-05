@@ -47,15 +47,33 @@ function parseSessionPoolerUrl(connectionString) {
   return { sslMode };
 }
 
+export function sanitizeMongoUri(uri) {
+  if (!uri || typeof uri !== 'string') return uri;
+  const trimmed = uri.trim();
+  const match = trimmed.match(/^(mongodb(?:\+srv)?:\/\/)([^:]+):(.*)@([^@/]+)(\/.*)?$/);
+  if (match) {
+    const [, protocol, username, rawPassword, host, rest = ''] = match;
+    try {
+      const decodedUser = decodeURIComponent(username);
+      const decodedPassword = decodeURIComponent(rawPassword);
+      return `${protocol}${encodeURIComponent(decodedUser)}:${encodeURIComponent(decodedPassword)}@${host}${rest}`;
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+}
+
 export function resolvePersistenceConfig(env = process.env) {
   const mode = String(env.PERSISTENCE_MODE || 'json').trim().toLowerCase();
   if (!MODES.has(mode)) throw new Error('PERSISTENCE_MODE must be either "json", "postgres", or "mongodb".');
 
   if (mode === 'mongodb') {
-    const connectionString = String(env.MONGODB_URI || '').trim();
-    if (!connectionString) {
+    const rawUri = String(env.MONGODB_URI || '').trim();
+    if (!rawUri) {
       throw new Error('PERSISTENCE_MODE=mongodb requires MONGODB_URI; refusing to fall back to JSON.');
     }
+    const connectionString = sanitizeMongoUri(rawUri);
     const dbName = String(env.MONGODB_DB_NAME || 'owntrace').trim();
     return {
       mode,
@@ -89,4 +107,4 @@ export function resolvePersistenceConfig(env = process.env) {
   return { mode: 'json' };
 }
 
-export const __testOnly = { parseSessionPoolerUrl, boundedInteger };
+export const __testOnly = { parseSessionPoolerUrl, boundedInteger, sanitizeMongoUri };
