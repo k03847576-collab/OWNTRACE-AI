@@ -323,3 +323,91 @@ html,body,#root{min-height:100%}body{overflow-x:hidden}.topbar{position:sticky;t
 .admin-stat>b {
   font-size: 24px !important;
 }
+
+/* Auth Divider */
+.auth-divider {
+  display: flex;
+  align-items: center;
+  text-align: center;
+  margin: 16px 0;
+  color: var(--ot-neutral-400);
+  font-size: 12px;
+  font-weight: 500;
+}
+.auth-divider::before, .auth-divider::after {
+  content: '';
+  flex: 1;
+  border-bottom: 1px solid var(--ot-neutral-200);
+}
+.auth-divider span {
+  padding: 0 10px;
+}
+
+/* Hero SaaS Item Preview Card */
+.hero-item-preview {
+  position: relative;
+  z-index: 2;
+  width: 290px;
+  background: #ffffff;
+  border: 1px solid var(--ot-neutral-200);
+  border-radius: var(--ot-radius-lg);
+  box-shadow: 0 20px 45px -10px rgba(15, 23, 42, 0.15);
+  overflow: hidden;
+  padding: 18px;
+  display: grid;
+  gap: 12px;
+  transform: rotate(-1.5deg);
+  transition: transform 0.25s ease;
+}
+.hero-item-preview:hover {
+  transform: rotate(0deg) scale(1.02);
+}
+.hero-item-badge-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.hero-item-visual {
+  height: 110px;
+  border-radius: var(--ot-radius-md);
+  background: linear-gradient(135deg, #eff3fe 0%, #f6f8fd 100%);
+  border: 1px solid #e2e8f8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--ot-brand-blue-600);
+  font-size: 11px;
+  font-weight: 600;
+}
+.hero-item-meta {
+  display: grid;
+  gap: 4px;
+}
+.hero-item-meta h3 {
+  margin: 0;
+  font-family: var(--ot-font-display);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ot-brand-navy-900);
+}
+.hero-item-meta p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ot-neutral-500);
+  line-height: 1.4;
+}
+.hero-item-match-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--ot-brand-blue-50);
+  border: 1px solid var(--ot-brand-blue-100);
+  border-radius: var(--ot-radius-sm);
+  font-size: 12px;
+  color: var(--ot-brand-blue-700);
+  font-weight: 600;
+}
+
