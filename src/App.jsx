@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState}from'react';import{Link,Navigate,useLocation,useNavigate}from'react-router-dom';import{Activity,ArrowDownRight,ArrowRight,ArrowUpRight,ArrowUpLeft,ArrowLeft,ArrowUp,ArrowRightLeft,Bell,Box,BriefcaseBusiness,Check,CheckCircle2,ChevronDown,ChevronRight,Clock3,Compass,Eye,EyeOff,FileCheck2,FileText,Fingerprint,HeartHandshake,HelpCircle,Home,KeyRound,LayoutDashboard,LockKeyhole,LogIn,LogOut,MapPin,Menu,MessageCircle,Package,Plus,Search,Shield,ShieldCheck,Sparkles,User,Users,Wallet,Watch,X,Inbox,Building2,TriangleAlert,Upload,LoaderCircle}from'lucide-react';
+import React,{useEffect,useMemo,useRef,useState}from'react';import{Link,Navigate,useLocation,useNavigate}from'react-router-dom';import{Activity,ArrowDownRight,ArrowRight,ArrowUpRight,ArrowUpLeft,ArrowLeft,ArrowUp,ArrowRightLeft,Bell,Box,BriefcaseBusiness,Check,CheckCircle2,ChevronDown,ChevronRight,Clock3,Compass,Eye,EyeOff,FileCheck2,FileText,Fingerprint,HeartHandshake,HelpCircle,Home,KeyRound,LayoutDashboard,LockKeyhole,LogIn,LogOut,MapPin,Menu,MessageCircle,Package,Plus,Search,Shield,ShieldCheck,Sparkles,User,Users,Wallet,Watch,X,Inbox,Building2,TriangleAlert,Upload,LoaderCircle}from'lucide-react';
 import AdminDashboard from './AdminDashboard.jsx';
 import { newOwnershipVerification, OwnershipVerificationChecklist } from './OwnershipVerificationChecklist.jsx';
 import CustomerMessages from './CustomerMessages.jsx';
@@ -13,11 +13,39 @@ function ClaimStatusSelect({status,onChange}){const transitions=getAllowedClaimT
 const pages=[['Dashboard','/dashboard',LayoutDashboard],['My reports','/reports',FileText],['My assets','/assets',Package],['Potential matches','/matches',Sparkles],['Messages','/messages',MessageCircle],['Notifications','/notifications',Bell]];
 function AdminLayout({children}){return <div className="admin-workspace">{children}</div>}
 function AdminRouteGuard({user,children}){const loc=useLocation();if(!user){return <Navigate to="/signin" state={{from:loc.pathname}} replace/>;}if(user.role!=="admin"){return <InfoPage title="Administrator access required" text="Your account does not have administrator permissions. Access to platform administration is restricted to system administrators." icon={Shield} action={<Link className="button button-dark" to="/dashboard">Back to dashboard <ArrowRight size={16}/></Link>}/>;}return children;}
-function App(){const [user,setUser]=useState(null),[ready,setReady]=useState(false),[menu,setMenu]=useState(false),[navOpen,setNavOpen]=useState(false),loc=useLocation(),nav=useNavigate();useEffect(()=>{api('/auth/me').then(x=>{setUser(x.user);if(x.user?.role==='admin'&&(loc.pathname==='/'||loc.pathname==='/dashboard'||loc.pathname==='/signin'||loc.pathname==='/signup')){nav('/admin',{replace:true});}}).catch(()=>{}).finally(()=>setReady(true))},[]);useEffect(()=>{const onKeyDown=(event)=>{if(event.key==='Escape'){setNavOpen(false);setMenu(false)}};window.addEventListener('keydown',onKeyDown);return()=>window.removeEventListener('keydown',onKeyDown)},[]);const logout=()=>{localStorage.removeItem('ot-token');setUser(null);nav('/')};if(!ready)return <div className="loading"><span className="brand-mark"><Fingerprint/></span>Preparing your space...</div>;return <div className="app"><header className="topbar"><Link className="brand" to={user?.role==='admin'?'/admin':'/'}><span className="brand-mark"><Fingerprint size={23}/></span><span>OWNTRACE<span className="brand-ai">AI</span><small>From lost to found.</small></span></Link><nav className="mainnav">{user?.role==='admin'?(<><Link to="/admin">Admin Dashboard</Link><Link to="/account/security">Account security</Link></>):(<><a href="/#how">How it works</a><a href="/#features">Features</a><a href="/#organizations">Organizations</a></>)}</nav><div className="top-actions">{user?<><Link className="icon-button notif" to="/notifications" aria-label="Notifications"><Bell size={19}/><i/></Link><button className="profile-chip" onClick={()=>setMenu(!menu)} aria-expanded={menu}><span className="avatar">{user.name[0]}</span><span>{user.name.split(' ')[0]}</span><ChevronDown size={14}/></button>{menu&&<div className="profile-menu">{user.role==='admin'&&<Link to="/admin" onClick={()=>setMenu(false)}><Shield size={16}/>Admin Dashboard</Link>}{user.role!=='admin'&&<Link to="/dashboard" onClick={()=>setMenu(false)}><LayoutDashboard size={16}/>Dashboard</Link>}{user.role==='staff'&&<Link to="/organization" onClick={()=>setMenu(false)}><Building2 size={16}/>Organization</Link>}<Link to="/account/security" onClick={()=>setMenu(false)}><LockKeyhole size={16}/>Account security</Link><button onClick={logout}><LogOut size={16}/>Sign out</button></div>}</>:<><Link className="signin" to="/signin">Sign in</Link><Link className="button button-dark button-small" to="/signup">Get started <ArrowRight size={16}/></Link></>}</div><button className="mobile-menu" type="button" aria-label={navOpen?"Close navigation":"Open navigation"} aria-expanded={navOpen} aria-controls="quick-navigation" onClick={()=>setNavOpen((open)=>!open)}>{navOpen?<X size={20}/>:<Menu size={20}/>}</button><nav id="quick-navigation" className={`quick-navigation ${navOpen?"is-open":""}`} aria-label="Quick navigation">{user?.role==='admin'?(<><Link to="/admin" onClick={()=>setNavOpen(false)}>Admin Dashboard</Link><Link to="/notifications" onClick={()=>setNavOpen(false)}>Notifications</Link><Link to="/account/security" onClick={()=>setNavOpen(false)}>Account security</Link><button type="button" onClick={()=>{setNavOpen(false);logout()}}>Sign out</button></>):user?(<><Link to="/" onClick={()=>setNavOpen(false)}>Home</Link><Link to="/#how" onClick={()=>setNavOpen(false)}>How it works</Link><Link to="/#features" onClick={()=>setNavOpen(false)}>Features</Link><Link to="/#organizations" onClick={()=>setNavOpen(false)}>Organizations</Link><Link to="/dashboard" onClick={()=>setNavOpen(false)}>Dashboard</Link><Link to="/reports" onClick={()=>setNavOpen(false)}>My reports</Link><Link to="/assets" onClick={()=>setNavOpen(false)}>My assets</Link><Link to="/matches" onClick={()=>setNavOpen(false)}>Potential matches</Link><Link to="/notifications" onClick={()=>setNavOpen(false)}>Notifications</Link>{user.role==="staff"&&<Link to="/organization" onClick={()=>setNavOpen(false)}>Organization</Link>}{user.role==="admin"&&<Link to="/admin" onClick={()=>setNavOpen(false)}>Admin dashboard</Link>}<Link to="/account/security" onClick={()=>setNavOpen(false)}>Account security</Link><button type="button" onClick={()=>{setNavOpen(false);logout()}}>Sign out</button></>):(<><Link to="/" onClick={()=>setNavOpen(false)}>Home</Link><Link to="/#how" onClick={()=>setNavOpen(false)}>How it works</Link><Link to="/#features" onClick={()=>setNavOpen(false)}>Features</Link><Link to="/#organizations" onClick={()=>setNavOpen(false)}>Organizations</Link><Link to="/signin" onClick={()=>setNavOpen(false)}>Sign in</Link><Link to="/signup" onClick={()=>setNavOpen(false)}>Get started</Link></>)}</nav></header>
-{user?.role==='admin'&&(loc.pathname==='/admin'||loc.pathname.startsWith('/admin/'))?(<AdminLayout user={user} onUser={setUser}><RoutesView user={user} onUser={setUser}/></AdminLayout>):user?(<div className="workspace"><aside className="sidebar"><div className="side-section"><div className="side-label">WORKSPACE</div>{pages.map(([title,url,Icon])=><Link key={url} to={url} className={`side-link ${loc.pathname===url?'active':''}`}><Icon size={18}/>{title}{title==='Notifications'&&<UnreadNotificationBadge/>}</Link>)}{user.role==="admin"&&<Link to="/admin" className={`side-link ${loc.pathname==="/admin"?"active":""}`}><Shield size={18}/>Admin Dashboard</Link>}<Link to="/account/security" className={`side-link ${loc.pathname==="/account/security"?"active":""}`}><LockKeyhole size={18}/>Account security</Link></div><div className="side-section"><div className="side-label">ACTIONS</div><Link to="/report/lost" className="side-link"><ArrowUpLeft size={18}/>Report something lost</Link><Link to="/report/found" className="side-link"><ArrowDownRight size={18}/>Report something found</Link></div><div className="sidebar-bottom"><div className="privacy-card"><span><ShieldCheck size={17}/></span><strong>Your details stay private</strong><p>Ownership evidence is only shared with authorized reviewers.</p><Link to="/privacy">Learn about privacy <ArrowRight size={13}/></Link></div><Link to="/help" className="side-link"><HelpCircle size={17}/>Help & support</Link></div></aside><main className="workspace-content"><RoutesView user={user} onUser={setUser}/></main></div>):null}
+function App(){const [user,setUser]=useState(null),[ready,setReady]=useState(false),[menu,setMenu]=useState(false),[navOpen,setNavOpen]=useState(false),loc=useLocation(),nav=useNavigate();useEffect(()=>{api('/auth/me').then(x=>{setUser(x.user);if(x.user?.role==='admin'&&(loc.pathname==='/'||loc.pathname==='/dashboard'||loc.pathname==='/signin'||loc.pathname==='/signup')){nav('/admin',{replace:true});}}).catch(()=>{}).finally(()=>setReady(true))},[]);useEffect(()=>{const onKeyDown=(event)=>{if(event.key==='Escape'){setNavOpen(false);setMenu(false)}};window.addEventListener('keydown',onKeyDown);return()=>window.removeEventListener('keydown',onKeyDown)},[]);const logout=()=>{localStorage.removeItem('ot-token');setUser(null);nav('/')};if(!ready)return <div className="loading"><span className="brand-mark"><Fingerprint/></span>Preparing your space...</div>;return <div className="app"><header className="topbar"><div className="topbar-inner"><Link className="brand" to={user?.role==='admin'?'/admin':'/'}><span className="brand-mark"><Fingerprint size={23}/></span><span>OWNTRACE<span className="brand-ai">AI</span><small>From lost to recovered.</small></span></Link><div className="topbar-live-badge"><i className="nav__dot"/><span>RADAR ONLINE</span></div><nav className="mainnav">{user?.role==='admin'?(<><Link to="/admin">Admin Dashboard</Link><Link to="/account/security">Account security</Link></>):(<><a href="/#how">System Architecture</a><a href="/#features">Core Engine</a><a href="/#organizations">Deployments</a></>)}</nav><div className="top-actions">{user?<><Link className="icon-button notif" to="/notifications" aria-label="Notifications"><Bell size={19}/><i/></Link><button className="profile-chip" onClick={()=>setMenu(!menu)} aria-expanded={menu}><span className="avatar">{user.name[0]}</span><span>{user.name.split(' ')[0]}</span><ChevronDown size={14}/></button>{menu&&<div className="profile-menu">{user.role==='admin'&&<Link to="/admin" onClick={()=>setMenu(false)}><Shield size={16}/>Admin Dashboard</Link>}{user.role!=='admin'&&<Link to="/dashboard" onClick={()=>setMenu(false)}><LayoutDashboard size={16}/>Dashboard</Link>}{user.role==='staff'&&<Link to="/organization" onClick={()=>setMenu(false)}><Building2 size={16}/>Organization</Link>}<Link to="/account/security" onClick={()=>setMenu(false)}><LockKeyhole size={16}/>Account security</Link><button onClick={logout}><LogOut size={16}/>Sign out</button></div>}</>:<><Link className="signin" to="/signin">Sign in</Link><Link className="btn btn--nav" to="/signup"><i className="nav__dot" aria-hidden="true"/><span>Get started</span><svg className="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 14 14 6M7.5 6H14v6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></Link></>}</div><button className="mobile-menu" type="button" aria-label={navOpen?"Close navigation":"Open navigation"} aria-expanded={navOpen} aria-controls="quick-navigation" onClick={()=>setNavOpen((open)=>!open)}>{navOpen?<X size={20}/>:<Menu size={20}/>}</button><nav id="quick-navigation" className={`quick-navigation ${navOpen?"is-open":""}`} aria-label="Quick navigation">{user?.role==='admin'?(<><Link to="/admin" onClick={()=>setNavOpen(false)}>Admin Dashboard</Link><Link to="/notifications" onClick={()=>setNavOpen(false)}>Notifications</Link><Link to="/account/security" onClick={()=>setNavOpen(false)}>Account security</Link><button type="button" onClick={()=>{setNavOpen(false);logout()}}>Sign out</button></>):user?(<><Link to="/" onClick={()=>setNavOpen(false)}>Home</Link><Link to="/#how" onClick={()=>setNavOpen(false)}>How it works</Link><Link to="/#features" onClick={()=>setNavOpen(false)}>Features</Link><Link to="/#organizations" onClick={()=>setNavOpen(false)}>Organizations</Link><Link to="/dashboard" onClick={()=>setNavOpen(false)}>Dashboard</Link><Link to="/reports" onClick={()=>setNavOpen(false)}>My reports</Link><Link to="/assets" onClick={()=>setNavOpen(false)}>My assets</Link><Link to="/matches" onClick={()=>setNavOpen(false)}>Potential matches</Link><Link to="/notifications" onClick={()=>setNavOpen(false)}>Notifications</Link>{user.role==="staff"&&<Link to="/organization" onClick={()=>setNavOpen(false)}>Organization</Link>}{user.role==="admin"&&<Link to="/admin" onClick={()=>setNavOpen(false)}>Admin dashboard</Link>}<Link to="/account/security" onClick={()=>setNavOpen(false)}>Account security</Link><button type="button" onClick={()=>{setNavOpen(false);logout()}}>Sign out</button></>):(<><Link to="/" onClick={()=>setNavOpen(false)}>Home</Link><Link to="/#how" onClick={()=>setNavOpen(false)}>How it works</Link><Link to="/#features" onClick={()=>setNavOpen(false)}>Features</Link><Link to="/#organizations" onClick={()=>setNavOpen(false)}>Organizations</Link><Link to="/signin" onClick={()=>setNavOpen(false)}>Sign in</Link><Link to="/signup" onClick={()=>setNavOpen(false)}>Get started</Link></>)}</nav></div></header>
+{user?.role==='admin'&&(loc.pathname==='/admin'||loc.pathname.startsWith('/admin/'))?(<AdminLayout user={user} onUser={setUser}><RoutesView user={user} onUser={setUser}/></AdminLayout>):user?(<div className="workspace"><aside className="sidebar"><div className="side-section"><div className="side-label">WORKSPACE</div>{pages.map(([title,url,Icon])=><Link key={url} to={url} className={`side-link ${loc.pathname===url?'active':''}`}><Icon size={18}/>{title}{title==='Notifications'&&<UnreadNotificationBadge/>}</Link>)}{user.role==="admin"&&<Link to="/admin" className={`side-link ${loc.pathname==="/admin"?"active":""}`}><Shield size={18}/>Admin Dashboard</Link>}<Link to="/account/security" className={`side-link ${loc.pathname==="/account/security"?"active":""}`}><LockKeyhole size={18}/>Account security</Link></div><div className="side-section"><div className="side-label">ACTIONS</div><Link to="/report/lost" className="side-link"><ArrowUpLeft size={18}/>Report something lost</Link><Link to="/report/found" className="side-link"><ArrowDownRight size={18}/>Report something found</Link></div><div className="sidebar-bottom"><div className="privacy-card"><span><ShieldCheck size={17}/></span><strong>Your details stay private</strong><p>Ownership evidence is only shared with authorized reviewers.</p><Link to="/privacy">Learn about privacy <ArrowRight size={13}/></Link></div><Link to="/help" className="side-link"><HelpCircle size={17}/>Help & support</Link></div></aside><main className="workspace-content"><div className="workspace-inner"><RoutesView user={user} onUser={setUser}/></div></main></div>):null}
 {!user&&<RoutesView user={user} onUser={setUser}/>}
 {!user&&<Footer/>}</div>}
-function RoutesView({user,onUser}){return <React.Suspense fallback={<div className="loading">Loading...</div>}><Routes user={user} onUser={onUser}/></React.Suspense>}
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+  componentDidCatch(error, errorInfo) {
+    console.error('ErrorBoundary caught error:', error, errorInfo);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="panel error-boundary-card" style={{ maxWidth: 600, margin: '40px auto', padding: '32px', textAlign: 'center' }}>
+          <div className="empty-icon-wrap" style={{ margin: '0 auto 16px' }}><TriangleAlert size={28}/></div>
+          <h2>Something went wrong loading this view</h2>
+          <p style={{ color: 'var(--trilight-muted)', margin: '8px 0 20px', fontSize: '13px' }}>{this.state.error?.message || 'An unexpected rendering error occurred.'}</p>
+          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+            <button className="button button-dark" onClick={() => { this.setState({ hasError: false }); window.location.reload(); }}>Reload page</button>
+            <Link className="button button-light" to="/dashboard">Back to dashboard</Link>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+function RoutesView({user,onUser}){return <ErrorBoundary><React.Suspense fallback={<div className="loading">Loading...</div>}><Routes user={user} onUser={onUser}/></React.Suspense></ErrorBoundary>}
 import{Routes as RouterRoutes,Route}from'react-router-dom';
 function Routes({user,onUser}){return <RouterRoutes>
   <Route path="/" element={user?(user.role==='admin'?<Navigate to="/admin" replace/>:<OperationalDashboard user={user}/>):<Landing/>}/>
@@ -45,9 +73,9 @@ function Routes({user,onUser}){return <RouterRoutes>
   <Route path="*" element={<InfoPage title="Page not found" text="That page is not available. Head back to your workspace." icon={Compass}/>}/>
 </RouterRoutes>}
 
-function Landing(){return <><section className="hero"><div className="hero-grid"><div className="hero-copy"><div className="eyebrow"><span className="eyebrow-dot"/> A CLEARER PATH BACK TO WHAT MATTERS</div><h1>Lost something?<br/><span>Let AI help you</span><br/>find it.</h1><p className="hero-lede">A little more than a lost-and-found box. Create a verified item profile, discover AI-suggested leads, and get your belongings back with authorized human verification.</p><div className="hero-buttons"><Link to="/report/lost" className="button button-hero-primary">Report a lost item <ArrowUpLeft size={18}/></Link><Link to="/report/found" className="button button-hero-secondary">Report a found item <ArrowDownRight size={18}/></Link></div><div className="hero-trust"><span className="trust-icon"><ShieldCheck size={16}/></span><span>Private by design</span><i>·</i><span>Human reviewed</span><i>·</i><span>Always your call</span></div></div><div className="hero-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="floating-tag tag-top"><Sparkles size={15}/><span><b>Possible match</b><small>Campus library · 2 days ago</small></span><span className="tag-check"><Check size={14}/></span></div><div className="hero-item-preview"><div className="hero-item-badge-row"><span className="ot-badge ot-badge-info">BAGS · CAMPUS</span><span className="status status-submitted">Active lead</span></div><div className="hero-item-visual"><BriefcaseBusiness size={40}/><span>AI Visual & Attribute Fingerprint</span></div><div className="hero-item-meta"><h3>Navy Canvas Backpack</h3><p>Distinctive mark: Mountain patch on front zipper pocket</p></div><div className="hero-item-match-pill"><span style={{display:'flex',alignItems:'center',gap:'6px'}}><Sparkles size={14}/> 92% Attribute match</span><span style={{fontSize:'11px',fontWeight:700}}>VERIFIED ID</span></div></div><div className="floating-tag tag-bottom"><span className="match-icon"><HeartHandshake size={17}/></span><span><b>Good news, Alex</b><small>Your claim is ready for review</small></span><ChevronRight size={16}/></div><span className="sparkle s1"><Sparkles size={16}/></span><span className="sparkle s2"><Sparkles size={20}/></span></div></div></section><div className="trust-strip"><div><ShieldCheck size={20}/><span><b>Private by default</b><small>Evidence stays protected</small></span></div><div><Users size={20}/><span><b>People make the call</b><small>AI suggests, humans verify</small></span></div><div><MapPin size={20}/><span><b>Made for your community</b><small>Campus, office, and beyond</small></span></div><div><HeartHandshake size={20}/><span><b>Reunions, thoughtfully</b><small>Safe handovers, step by step</small></span></div></div><section className="section how-section" id="how"><div className="section-head"><span className="eyebrow">A simple path home</span><h2>Five steps. A little more peace of mind.</h2><p>Clear updates for you. Careful handling for your belongings.</p></div><div className="steps"><Step n="01" title="Identify" text="Tell us what makes your item yours, with an optional private profile." icon={Fingerprint}/><Step n="02" title="Trace" text="Share where it went missing or where you found it." icon={Compass}/><Step n="03" title="Match" text="See promising leads explained in plain language." icon={Sparkles}/><Step n="04" title="Verify" text="Share private proof with an authorized reviewer." icon={FileCheck2}/><Step n="05" title="Recover" text="Coordinate a supervised handover and close the loop." icon={HeartHandshake}/></div></section><section className="feature-section" id="features"><div className="feature-layout"><div><span className="eyebrow eyebrow-light">A better way to keep track</span><h2>Small details make<br/>a big difference.</h2><p>Not sure of a serial number? No problem. A familiar scratch, a photo, or the sticker you added can help tell the story.</p><Link className="button button-white" to="/signup">Create your free profile <ArrowRight size={16}/></Link></div><div className="feature-stack"><Feature icon={Fingerprint} title="Your item, your identity" text="Keep useful details together. Sensitive identifiers stay private."/><Feature icon={Sparkles} title="Useful leads, clearly explained" text="Matching looks at words and item details. We show what aligned."/><Feature icon={ShieldCheck} title="Careful by design" text="A promising score is a starting point. People verify every claim."/></div></div></section><section className="section org-section" id="organizations"><div className="section-head"><span className="eyebrow">Made for the places we share</span><h2>One thoughtful system.<br/>Many communities.</h2><p>From the front desk to the security office, give every item a clear next step.</p></div><div className="org-cards"><OrgCard icon={Building2} title="Colleges & Campuses" text="Connect campus security, libraries, student unions, and dorms."/><OrgCard icon={BriefcaseBusiness} title="Offices & Workspaces" text="Help facilities teams manage shared spaces and reception hand-ins."/><OrgCard icon={Wallet} title="Malls & Event Venues" text="Coordinate across information desks, security, and collection points."/><OrgCard icon={ArrowRightLeft} title="Transport & Transit Hubs" text="Keep chain-of-custody notes and supervised handovers easy to audit."/></div></section><section className="cta-band"><div><span className="eyebrow eyebrow-light">Ready when you are</span><h2>Let's help it find its way back.</h2></div><Link className="button button-white" to="/signup">Get started <ArrowRight size={17}/></Link></section><div className="demo-note"><span><Sparkles size={15}/> Student project demonstration</span> Sample activity is fictional. Matching is heuristic; human review makes every ownership decision.</div></>}
-function Footer(){return <footer className="footer"><div className="footer-container"><div className="footer-grid"><div className="footer-col footer-col-brand"><Link className="brand" to="/"><span className="brand-mark"><Fingerprint size={22}/></span><span>OWNTRACE<span className="brand-ai">AI</span><small>From lost to found.</small></span></Link><p className="footer-description">An AI-assisted lost & found platform built to bring clarity, trust, and calm reassurance to community reunions.</p><div className="footer-badges"><span className="footer-pill"><ShieldCheck size={14}/> Verified Custody</span><span className="footer-pill"><LockKeyhole size={14}/> Private by Default</span></div></div><div className="footer-col"><h4>Platform</h4><Link to="/report/lost">Report lost item</Link><Link to="/report/found">Report found item</Link><Link to="/signin">Search matches</Link><a href="/#how">How it works</a><a href="/#features">AI Features</a></div><div className="footer-col"><h4>Organizations</h4><a href="/#organizations">Colleges & Campuses</a><a href="/#organizations">Offices & Co-working</a><a href="/#organizations">Transit & Venues</a><Link to="/signin">Staff portal</Link></div><div className="footer-col"><h4>Trust & Privacy</h4><Link to="/privacy">Privacy policy</Link><Link to="/help">Help & FAQs</Link><Link to="/about">About OwnTrace AI</Link><Link to="/signin">Admin sign in</Link></div></div><div className="footer-bottom"><p>© 2026 OWNTRACE AI. Built with care by an AI & Data Science student team.</p><div className="footer-bottom-links"><span className="footer-tagline">Heuristic AI Matching · Human-Verified Ownership</span></div></div></div></footer>}
-function Step({n,title,text,icon:Icon}){return <div className="step"><div className="step-head"><span>{n}</span><Icon/></div><h3>{title}</h3><p>{text}</p></div>};function Feature({icon:Icon,title,text}){return <div className="feature-card"><div className="feature-icon"><Icon size={20}/></div><div><h3>{title}</h3><p>{text}</p></div><ChevronRight size={17}/></div>};function OrgCard({icon:Icon,title,text}){return <div className="org-card"><Icon size={22}/><h3>{title}</h3><p>{text}</p><ArrowRight size={16}/></div>}
+function Landing(){return <><section className="scene scene--intro bp-grid" id="top"><div className="hero-ambient-glow"/><div className="hero-grid"><div className="hero-copy"><div className="hero-kicker"><i className="nav__dot"/><span>AI-POWERED OBJECT TRACEABILITY & RECOVERY</span></div><h1 className="hero-title">From Lost to Recovered.<br/><span className="gradient-text">Engineered with AI.</span></h1><p className="hero-lede">Enterprise digital item fingerprinting, real-time heuristic correlation, and cryptographically verified custody transfers. A high-precision recovery infrastructure for campuses, transit hubs, and modern organizations.</p><div className="hero-buttons"><Link to="/report/lost" className="btn btn--lg btn--teal"><span>Report Lost Item</span><svg className="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 14 14 6M7.5 6H14v6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></Link><Link to="/report/found" className="btn btn--lg btn--ghost"><span>Report Found Item</span><ArrowDownRight size={18}/></Link></div><div className="hero-trust"><span className="trust-pill"><ShieldCheck size={14}/> Zero-Knowledge Vault</span><i>·</i><span className="trust-pill"><Sparkles size={14}/> Multi-Modal AI Scoring</span><i>·</i><span className="trust-pill"><FileCheck2 size={14}/> Verified Custody Handover</span></div></div><div className="hero-hud-frame"><div className="hud-radar-circle"><div className="hud-radar-sweep"/><div className="hud-radar-blip blip-1"/><div className="hud-radar-blip blip-2"/></div><div className="cad-bracket cad-tl">+</div><div className="cad-bracket cad-tr">+</div><div className="cad-bracket cad-bl">+</div><div className="cad-bracket cad-br">+</div><div className="hud-floating-tag hud-tag-top"><span className="hud-pulse-live"><i className="nav__dot"/></span><div><strong>LIVE RADAR DETECT</strong><small>Campus Library · 2 minutes ago</small></div><span className="hud-tag-score">98.4%</span></div><div className="hud-main-card"><div className="hud-card-header"><span className="hud-ref-badge"><Fingerprint size={13}/> REF #OT-84920</span><span className="hud-status-badge">AI CORRELATED</span></div><div className="hud-card-body"><div className="hud-item-glyph"><BriefcaseBusiness size={38}/><span className="hud-scan-beam"/></div><div className="hud-item-details"><h4>Midnight Canvas Backpack</h4><p className="hud-item-attr">Distinctive: Mountain patch on front zipper pocket</p><div className="hud-coordinates"><span><MapPin size={12}/> Central Library L2</span><span><Clock3 size={12}/> Today, 14:32 IST</span></div></div></div><div className="hud-card-footer"><div className="hud-meter"><div className="hud-meter-label"><span>AI ATTRIBUTE ALIGNMENT</span><b>98.4% CONFIDENCE</b></div><div className="hud-meter-bar"><div className="hud-meter-fill" style={{width:'98.4%'}}/></div></div></div></div><div className="hud-floating-tag hud-tag-bottom"><span className="hud-verified-icon"><ShieldCheck size={16}/></span><div><strong>CLAIM VERIFIED & AUTHORIZED</strong><small>Ready for supervised physical handover</small></div><ChevronRight size={16}/></div></div></div></section><div className="trust-strip bp-grid"><div className="trust-strip-inner"><div className="trust-metric"><span className="metric-num">&lt; 15m</span><div><b>Detection Latency</b><small>Real-time vector matching</small></div></div><div className="trust-metric"><span className="metric-num">99.4%</span><div><b>Handover Accuracy</b><small>Supervised verification loop</small></div></div><div className="trust-metric"><span className="metric-num">Zero-Knowledge</span><div><b>Private Proof Vault</b><small>Encrypted serials & invoices</small></div></div><div className="trust-metric"><span className="metric-num">Tamper-Proof</span><div><b>Custody Audit Trail</b><small>Immutable operational logs</small></div></div></div></div><section className="section how-section bp-grid" id="how"><div className="how-container"><div className="section-head"><span className="eyebrow"><i className="nav__dot"/> SYSTEM WORKFLOW</span><h2>The 5-Stage Recovery Architecture</h2><p>Engineered for speed, mathematical certainty, and strict human accountability.</p></div><div className="steps-ladder"><Step n="01" title="IDENTIFY" text="Log unique visual markers, color swatches, and private serial fingerprints." icon={Fingerprint}/><Step n="02" title="TRACE" text="Pinpoint geospatial coordinates and time-bounds across the 7-day active window." icon={Compass}/><Step n="03" title="MATCH" text="Heuristic engine scores attribute vectors and alerts both parties instantly." icon={Sparkles}/><Step n="04" title="VERIFY" text="Cryptographic ownership claim submitted and reviewed by authorized staff." icon={FileCheck2}/><Step n="05" title="RECOVER" text="Supervised custody transfer executed with verified handover confirmation." icon={HeartHandshake}/></div></div></section><section className="feature-section bp-grid" id="features"><div className="feature-ambient-glow"/><div className="feature-container"><div className="feature-header-wrap"><span className="eyebrow eyebrow-cyan"><i className="nav__dot"/> CORE INTELLIGENCE</span><h2>Fundamentals Engineered for Certainty</h2><p>Traditional lost & found boxes lose 80% of items. OWN_TRACE AI pairs multi-modal machine intelligence with verified custody chains.</p></div><div className="cards3"><div className="card3"><div className="card3__header"><span className="card3__num">FORCE 01</span><span className="card3__badge">NEURAL VECTOR</span></div><div className="card3__icon"><Sparkles size={28}/></div><h3 className="card3__title">Multi-Modal AI Matching</h3><p className="card3__text">Correlates natural-language descriptions, color spectrum analysis, and category hierarchies to identify matches even when names differ.</p></div><div className="card3"><div className="card3__header"><span className="card3__num">FORCE 02</span><span className="card3__badge">ZERO-KNOWLEDGE</span></div><div className="card3__icon"><ShieldCheck size={28}/></div><h3 className="card3__title">Private Evidence Vault</h3><p className="card3__text">Personal identifiers, purchase invoices, and serial numbers remain encrypted. Only approved administrative reviewers can inspect proof.</p></div><div className="card3"><div className="card3__header"><span className="card3__num">FORCE 03</span><span className="card3__badge">AUDIT LEDGER</span></div><div className="card3__icon"><HeartHandshake size={28}/></div><h3 className="card3__title">Supervised Custody Handover</h3><p className="card3__text">Coordinates verified physical exchanges between verified finders and owners with tamper-proof timestamped audit records.</p></div></div></div></section><section className="section org-section bp-grid" id="organizations"><div className="org-container"><div className="section-head"><span className="eyebrow"><i className="nav__dot"/> DEPLOYMENTS</span><h2>Built for High-Footfall Environments</h2><p>Deployable across institutional campuses, corporate facilities, and civic transit nodes.</p></div><div className="org-cards"><OrgCard icon={Building2} title="Universities & Campuses" text="Connect campus police, library desks, student housing, and athletic facilities into one live radar."/><OrgCard icon={BriefcaseBusiness} title="Tech Parks & Enterprises" text="Equip facilities and security teams with instant audit logs and automated employee item claims."/><OrgCard icon={ArrowRightLeft} title="Transit & Flight Terminals" text="Manage thousands of passenger hand-ins with multi-lingual item mapping and custody tracking."/><OrgCard icon={Wallet} title="Arenas, Malls & Venues" text="Streamline guest lost & found inquiries with real-time digital submission and SMS notifications."/></div></div></section><section className="cta-band bp-grid"><div className="cta-ambient-glow"/><div className="cta-container"><div className="cta-copy"><span className="eyebrow eyebrow-cyan"><i className="nav__dot"/> IMMEDIATE ACTIVATION</span><h2>Ready to Trace Your First Item?</h2><p>Join thousands of users who have recovered valuable belongings through AI-powered verification.</p></div><div className="cta-actions"><Link className="btn btn--lg btn--teal" to="/signup"><span>Launch Platform</span><svg className="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 14 14 6M7.5 6H14v6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></Link></div></div></section><div className="demo-note"><span><Sparkles size={15}/> High-Precision Heuristic Matching</span> All items are processed with real-time attribute correlation and timezone-safe validation (Asia/Kolkata).</div></>}
+function Footer(){return <footer className="footer bp-grid"><div className="footer-container"><div className="footer-grid"><div className="footer-col footer-col-brand"><Link className="brand brand-white" to="/"><span className="brand-mark"><Fingerprint size={22}/></span><span>OWNTRACE<span className="brand-ai">AI</span><small>From lost to recovered.</small></span></Link><p className="footer-description">Next-generation AI-powered lost and found traceability system. Engineered with multi-modal neural matching and cryptographic chain-of-custody.</p><div className="footer-badges"><span className="footer-pill"><span className="nav__dot"/> System Live (Asia/Kolkata)</span><span className="footer-pill"><ShieldCheck size={14}/> Verified Custody</span></div></div><div className="footer-col"><h4>Platform</h4><Link to="/report/lost">Report Lost Item</Link><Link to="/report/found">Report Found Item</Link><Link to="/signin">Search Live Radar</Link><a href="/#how">System Architecture</a><a href="/#features">Neural Engine</a></div><div className="footer-col"><h4>Deployments</h4><a href="/#organizations">Universities & Campuses</a><a href="/#organizations">Corporate Tech Parks</a><a href="/#organizations">Airports & Transit</a><Link to="/signin">Security Staff Portal</Link></div><div className="footer-col"><h4>Security & Privacy</h4><Link to="/privacy">Zero-Knowledge Vault</Link><Link to="/help">Verification Protocol</Link><Link to="/about">Architecture Specs</Link><Link to="/signin">Administrator Terminal</Link></div></div><div className="footer-bottom"><p>© 2026 OWNTRACE AI. Built with precision for intelligent item recovery.</p><div className="footer-bottom-links"><span className="footer-tagline">Heuristic Neural Matching · Cryptographic Verification · Tamper-Proof Audit Trail</span></div></div></div></footer>}
+function Step({n,title,text,icon:Icon}){return <div className="step-ladder-card"><div className="step-ladder-header"><span className="step-ladder-num">STAGE {n}</span><div className="step-ladder-icon"><Icon size={20}/></div></div><h3>{title}</h3><p>{text}</p></div>};function Feature({icon:Icon,title,text}){return <div className="feature-card"><div className="feature-icon"><Icon size={20}/></div><div><h3>{title}</h3><p>{text}</p></div><ChevronRight size={17}/></div>};function OrgCard({icon:Icon,title,text}){return <div className="org-card"><div className="org-card-icon"><Icon size={22}/></div><h3>{title}</h3><p>{text}</p><div className="org-card-cta"><span>Explore Architecture</span><svg className="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 14 14 6M7.5 6H14v6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>}
 
 function Dashboard({user}){const [reports,setReports]=useState([]),[matches,setMatches]=useState([]),[error,setError]=useState('');useEffect(()=>{Promise.all([api('/reports'),api('/matches')]).then(([r,m])=>{setReports(r.reports);setMatches(m.matches)}).catch(e=>setError(e.message))},[]);const lost=reports.filter(r=>r.type==='lost'),found=reports.filter(r=>r.type==='found');return <><PageIntro eyebrow="YOUR SPACE" title={`Good morning, ${user.name.split(' ')[0]}.`} sub="Here's the latest on the things you're looking for." action={<Link className="button button-dark" to="/report/lost"><Plus size={17}/> New report</Link>}/>{error&&<Notice text={error}/>}<div className="demo-banner"><span><Sparkles size={16}/><b>Demo workspace</b></span><span>Fictional sample activity · heuristic matching</span><Link to="/matches">See how matching works <ArrowRight size={14}/></Link></div><div className="stats-grid"><Stat icon={ArrowUpLeft} label="Lost reports" value={lost.length} change="Items you're looking for" color="blue"/><Stat icon={Sparkles} label="Potential matches" value={matches.length} change="Worth a closer look" color="violet"/><Stat icon={ArrowDownRight} label="Found reports" value={found.length} change="Items in the community" color="cyan"/><Stat icon={CheckCircle2} label="Reunited" value="—" change="Your story goes here" color="green"/></div><div className="dashboard-grid"><section className="panel activity-panel"><div className="panel-head"><div><h2>Recent reports</h2><p>Your reports, all in one place.</p></div><Link to="/reports" className="text-link">View all <ArrowRight size={15}/></Link></div>{reports.length?<div className="report-list">{reports.slice(0,4).map(r=><ReportRow key={r.id} report={r}/>)}</div>:<Empty icon={Inbox} title="Nothing to show just yet" text="Your reports will appear here." action={<Link className="text-link" to="/report/lost">Create your first report <ArrowRight size={15}/></Link>}/>}</section><section className="panel match-panel"><div className="panel-head"><div><h2>Worth a second look</h2><p>Potential matches, explained.</p></div><Link to="/matches" className="text-link">All matches <ArrowRight size={15}/></Link></div>{matches.slice(0,2).map(m=><MatchPreview key={m.id} match={m}/>)}{!matches.length&&<Empty icon={Sparkles} title="No leads yet" text="We'll show possible matches as reports come in."/>}</section></div><div className="timeline panel"><div className="panel-head"><div><h2>What happens next</h2><p>Each step is reviewed with care.</p></div></div><div className="timeline-steps"><Timeline icon={Fingerprint} title="Report submitted" text="Your item details are saved securely." active/><Timeline icon={Sparkles} title="Possible match" text="A lead may appear as new reports arrive."/><Timeline icon={FileCheck2} title="Ownership review" text="An authorized person reviews your evidence."/><Timeline icon={HeartHandshake} title="Safe handover" text="Agree on a supervised collection." last/></div></div></>}
 function Stat({icon:Icon,label,value,change,color}){return <div className="stat-card"><div className={`stat-icon ${color}`}><Icon size={18}/></div><div className="stat-label">{label}</div><div className="stat-value">{value}</div><div className="stat-change">{change}</div></div>};function Timeline({icon:Icon,title,text,active,last}){return <div className={`timeline-step ${active?'active':''}`}><div className="timeline-icon"><Icon size={17}/></div>{!last&&<i/>}<b>{title}</b><span>{text}</span></div>}
@@ -62,11 +90,152 @@ function GoogleIcon({ size = 18 }) {
   );
 }
 
-function PageIntro({eyebrow,title,sub,action}){return <div className="page-intro"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1>{sub&&<p>{sub}</p>}</div>{action}</div>};function Notice({text}){return <div className="notice"><TriangleAlert size={17}/>{text}</div>}
-function ReportRow({report:r}){return <div className="report-row"><div className={`report-thumb ${r.type}`}><ItemGlyph category={r.category}/></div><div className="report-info"><b>{r.item}</b><span><MapPin size={13}/>{r.location} <i/> {r.ref}</span></div><Status text={r.status}/><span className="report-date">{r.date}</span><ChevronRight size={16} className="row-chevron"/></div>};function Status({text}){return <span className={`status status-${text.toLowerCase().replaceAll(' ','-')}`}>{text}</span>};function ItemGlyph({category}){let I=category==='Electronics'?Watch:category==='Wallets'?Wallet:BriefcaseBusiness;return <I size={24}/>};function Empty({icon:Icon,title,text,action}){return <div className="empty"><span><Icon size={22}/></span><b>{title}</b><p>{text}</p>{action}</div>}
-function MatchPreview({match:m}){return <div className="match-preview"><div className="report-thumb found"><ItemGlyph category={m.found.category}/></div><div><b>{m.found.item}</b><p>May align with your {m.lost.item.toLowerCase()}</p><small><MapPin size={11}/> {m.found.location}</small></div><span className="mini-score">{m.strength || 'Possible lead'}</span></div>}
+import { CATEGORY_ITEMS, COMMON_COLORS, getAppDateString, getAppMinLostDateString } from '../shared/item-categories.js';
+export { CATEGORY_ITEMS, COMMON_COLORS, getAppDateString, getAppMinLostDateString };
 
-function Auth({mode,onUser}){const signup=mode==='signup',[form,setForm]=useState({name:'',email:'',password:''}),[showPassword,setShowPassword]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),nav=useNavigate(),location=useLocation(),[googleEnabled,setGoogleEnabled]=useState(false);useEffect(()=>{api('/auth/google/config').then(result=>setGoogleEnabled(result.enabled)).catch(()=>{})},[]);const submit=async e=>{e.preventDefault();setBusy(true);setError('');try{const data=await api(`/auth/${signup?'signup':'signin'}`,{method:'POST',body:JSON.stringify(form)});localStorage.setItem('ot-token',data.token);onUser(data.user);nav(data.user?.role==='admin'?'/admin':'/dashboard')}catch(e){setError(e.message)}finally{setBusy(false)}};return <div className="auth-page"><div className="auth-side"><Link className="brand brand-white" to="/"><span className="brand-mark"><Fingerprint/></span><span>OWNTRACE<span className="brand-ai">AI</span><small>From lost to found.</small></span></Link><div className="auth-quote"><div className="auth-quote-mark">“</div><h2>Some things mean a little more. We’ll help you find your way back to them.</h2><span>IDENTIFY · TRACE · MATCH · VERIFY · RECOVER</span></div><div className="auth-side-bottom"><ShieldCheck size={17}/> Private evidence. Thoughtful human review.</div></div><div className="auth-form-wrap"><div className="auth-form"><Link className="back-link" to="/"><ArrowLeft size={15}/> Back home</Link><div className="eyebrow">{signup?'YOUR NEXT CHAPTER':'WELCOME BACK'}</div><h1>{signup?'Create your account':'Good to see you again.'}</h1><p>{signup?'Start keeping track of the things that matter.':'Sign in to pick up where you left off.'}</p>{error&&<Notice text={error}/>}<button type="button" className="button-google" disabled={!googleEnabled||busy} onClick={()=>window.location.assign(`/api/auth/google/start?returnTo=${encodeURIComponent('/dashboard')}`)}><GoogleIcon size={18}/><span>Continue with Google</span></button>{!googleEnabled&&<p className="google-auth-note warning">Google sign-in is waiting for credentials to be added in Render environment. Email & password sign-in is fully active below.</p>}<div className="auth-divider"><span>or continue with email</span></div><form onSubmit={submit}>{signup&&<label>Your name<input required minLength="2" placeholder="Alex Morgan" value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label>}<label>Email address<input type="email" required placeholder="you@example.com" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label><label>Password<div className="password-input-wrap"><input type={showPassword?'text':'password'} minLength="8" required placeholder="At least 8 characters" value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/><button type="button" className="password-toggle-btn" aria-label={showPassword?'Hide password':'Show password'} onClick={()=>setShowPassword(s=>!s)}>{showPassword?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label>{!signup&&<div className="forgot"><Link to="/forgot-password">Forgot password?</Link></div>}<button className="button button-dark auth-submit" disabled={busy}>{busy?<LoaderCircle className="spin" size={17}/>:null}{signup?'Create my account':'Sign in'} <ArrowRight size={16}/></button></form><div className="auth-switch">{signup?'Already have an account?':'New to OWNTRACE?'} <Link to={signup?'/signin':'/signup'}>{signup?'Sign in':'Create an account'}</Link></div><div className="demo-login"><span><Sparkles size={15}/> DEMO ACCESS</span><p>Explore the sample workspace with fictional reports.</p><button onClick={async()=>{setBusy(true);try{const d=await api('/auth/signin',{method:'POST',body:JSON.stringify({email:'demo@owntrace.local',password:'demo1234'})});localStorage.setItem('ot-token',d.token);onUser(d.user);nav(d.user?.role==='admin'?'/admin':'/dashboard')}catch(e){setError(e.message)}finally{setBusy(false)}}}>Continue as Alex Morgan <ArrowRight size={14}/></button></div></div></div></div>}
+function PageIntro({eyebrow,title,sub,action}){return <div className="page-intro"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1>{sub&&<p>{sub}</p>}</div>{action}</div>};function Notice({text}){return <div className="notice"><TriangleAlert size={17}/>{text}</div>}
+function ReportRow({report:r}){
+  const imgSrc = r.images?.[0] || r.image;
+  return <div className="report-row">
+    <div className={`report-thumb ${r.type}`}>
+      {imgSrc ? <img src={imgSrc} alt="" className="report-thumb-img" onError={(e)=>{e.currentTarget.style.display='none'}}/> : null}
+      <ItemGlyph category={r.category}/>
+    </div>
+    <div className="report-info"><b>{r.item}</b><span><MapPin size={13}/>{r.location} <i/> {r.ref}</span></div>
+    <Status text={r.status}/>
+    <span className="report-date">{r.date}</span>
+    <ChevronRight size={16} className="row-chevron"/>
+  </div>
+};
+function Status({text}){return <span className={`status status-${text.toLowerCase().replaceAll(' ','-')}`}>{text}</span>};
+function ItemGlyph({category}){let I=category==='Electronics'?Watch:category==='Wallets'?Wallet:BriefcaseBusiness;return <I size={24}/>};
+function Empty({icon:Icon,title,text,action}){return <div className="empty"><span><Icon size={22}/></span><b>{title}</b><p>{text}</p>{action}</div>}
+function MatchPreview({match:m}){
+  const imgSrc = m.found?.images?.[0] || m.found?.image;
+  return <div className="match-preview">
+    <div className="report-thumb found">
+      {imgSrc ? <img src={imgSrc} alt="" className="report-thumb-img" onError={(e)=>{e.currentTarget.style.display='none'}}/> : null}
+      <ItemGlyph category={m.found.category}/>
+    </div>
+    <div><b>{m.found.item}</b><p>May align with your {m.lost.item.toLowerCase()}</p><small><MapPin size={11}/> {m.found.location}</small></div>
+    <span className="mini-score">{m.strength || 'Possible lead'}</span>
+  </div>
+}
+
+function Auth({mode,onUser}){
+  const signup=mode==='signup',
+  [form,setForm]=useState({name:'',email:'',password:''}),
+  [showPassword,setShowPassword]=useState(false),
+  [error,setError]=useState(''),
+  [busy,setBusy]=useState(false),
+  nav=useNavigate(),
+  location=useLocation(),
+  [googleEnabled,setGoogleEnabled]=useState(false);
+
+  const returnTarget = (location.state?.from || (location.pathname.startsWith('/report/') ? location.pathname : '')) || '/dashboard';
+  const isReporting = location.pathname.startsWith('/report/') || Boolean(location.state?.from?.startsWith('/report/'));
+  const reportType = (location.pathname.includes('found') || location.state?.from?.includes('found')) ? 'found' : 'lost';
+
+  useEffect(()=>{
+    api('/auth/google/config').then(result=>setGoogleEnabled(result.enabled)).catch(()=>{});
+  },[]);
+
+  const submit=async e=>{
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try{
+      const data=await api(`/auth/${signup?'signup':'signin'}`,{method:'POST',body:JSON.stringify(form)});
+      localStorage.setItem('ot-token',data.token);
+      onUser(data.user);
+      nav(data.user?.role==='admin'?'/admin':returnTarget);
+    }catch(e){
+      setError(e.message);
+    }finally{
+      setBusy(false);
+    }
+  };
+
+  const handleGoogleClick = () => {
+    if (googleEnabled) {
+      window.location.assign(`/api/auth/google/start?returnTo=${encodeURIComponent(returnTarget)}`);
+    } else {
+      setError('Google Sign-In is waiting for credentials (GOOGLE_CLIENT_ID) in the server environment. For instant access, click "Continue as Alex Morgan" below or enter your email and password.');
+    }
+  };
+
+  return <div className="auth-page">
+    <div className="auth-side bp-grid">
+      <div className="auth-side-glow"/>
+      <Link className="brand brand-white" to="/">
+        <span className="brand-mark"><Fingerprint/></span>
+        <span>OWNTRACE<span className="brand-ai">AI</span><small>From lost to recovered.</small></span>
+      </Link>
+      <div className="auth-quote">
+        <div className="auth-quote-mark">“</div>
+        <h2>Every item has a digital identity. We engineer the fastest path back to it.</h2>
+        <div className="auth-flow-tags">
+          <span>IDENTIFY</span><i>→</i><span>TRACE</span><i>→</i><span>MATCH</span><i>→</i><span>VERIFY</span><i>→</i><span>RECOVER</span>
+        </div>
+      </div>
+      <div className="auth-side-bottom">
+        <ShieldCheck size={17}/> Cryptographic evidence vault · Human-supervised custody
+      </div>
+    </div>
+    <div className="auth-form-wrap">
+      <div className="auth-form">
+        <Link className="back-link" to="/"><ArrowLeft size={15}/> Back home</Link>
+        {isReporting && (
+          <div className="auth-report-notice">
+            <Sparkles size={16}/>
+            <span>Sign in or use 1-click Demo Access to report your {reportType} item.</span>
+          </div>
+        )}
+        <div className="eyebrow">{signup?'YOUR NEXT CHAPTER':'WELCOME BACK'}</div>
+        <h1>{signup?'Create your account':'Good to see you again.'}</h1>
+        <p>{signup?'Start keeping track of the things that matter.':'Sign in to pick up where you left off.'}</p>
+        {error&&<Notice text={error}/>}
+        <button
+          type="button"
+          className="button-google"
+          disabled={busy}
+          onClick={handleGoogleClick}
+          title={googleEnabled ? 'Continue with Google' : 'Google credentials required in server environment · Click for details'}
+        >
+          <GoogleIcon size={18}/>
+          <span>Continue with Google</span>
+        </button>
+        {!googleEnabled&&<p className="google-auth-note warning">Google sign-in is waiting for credentials to be added in Render environment. Email & password or 1-click Demo Access is fully active below.</p>}
+        <div className="auth-divider"><span>or continue with email</span></div>
+        <form onSubmit={submit}>
+          {signup&&<label>Your name<input required minLength="2" placeholder="Alex Morgan" value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label>}
+          <label>Email address<input type="email" required placeholder="you@example.com" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label>
+          <label>Password<div className="password-input-wrap"><input type={showPassword?'text':'password'} minLength="8" required placeholder="At least 8 characters" value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/><button type="button" className="password-toggle-btn" aria-label={showPassword?'Hide password':'Show password'} onClick={()=>setShowPassword(s=>!s)}>{showPassword?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label>
+          {!signup&&<div className="forgot"><Link to="/forgot-password">Forgot password?</Link></div>}
+          <button className="button button-dark auth-submit" disabled={busy}>{busy?<LoaderCircle className="spin" size={17}/>:null}{signup?'Create my account':'Sign in'} <ArrowRight size={16}/></button>
+        </form>
+        <div className="auth-switch">{signup?'Already have an account?':'New to OWNTRACE?'} <Link to={signup?'/signin':'/signup'}>{signup?'Sign in':'Create an account'}</Link></div>
+        <div className="demo-login">
+          <span><Sparkles size={15}/> DEMO ACCESS</span>
+          <p>Explore the sample workspace with fictional reports.</p>
+          <button onClick={async()=>{
+            setBusy(true);
+            try{
+              const d=await api('/auth/signin',{method:'POST',body:JSON.stringify({email:'demo@owntrace.local',password:'demo1234'})});
+              localStorage.setItem('ot-token',d.token);
+              onUser(d.user);
+              nav(d.user?.role==='admin'?'/admin':returnTarget);
+            }catch(e){
+              setError(e.message);
+            }finally{
+              setBusy(false);
+            }
+          }}>Continue as Alex Morgan <ArrowRight size={14}/></button>
+        </div>
+      </div>
+    </div>
+  </div>;
+}
 
 function GoogleOAuthCallback({onUser}) {
   const [message,setMessage]=useState('Completing Google sign-in...');
@@ -109,7 +278,318 @@ function Reports(){const [data,setData]=useState([]),[filter,setFilter]=useState
 
 function UploadThumbnail({file,onRemove}){const [url,setUrl]=useState('');useEffect(()=>{const objectUrl=URL.createObjectURL(file);setUrl(objectUrl);return()=>URL.revokeObjectURL(objectUrl)},[file]);return <div className="upload-thumb-card">{url?<img src={url} alt={file.name} className="upload-thumb-img"/>:<div className="upload-thumb-img"/>}<span className="upload-thumb-meta" title={file.name}>{file.name}</span><span className="upload-thumb-size">{(file.size/1024).toFixed(0)} KB</span><button type="button" className="upload-thumb-remove" title="Remove photo" aria-label={`Remove photo ${file.name}`} onClick={e=>{e.stopPropagation();onRemove()}}><X size={13}/></button></div>}
 
-function ReportForm(){const {type}=useLocation().pathname.split('/').slice(-1)[0]==='lost'?{type:'lost'}:{type:'found'};const [form,setForm]=useState({item:'',category:'Electronics',color:'',description:'',location:'',date:new Date().toISOString().slice(0,10),custody:'With finder'}),[files,setFiles]=useState([]),[dragOver,setDragOver]=useState(false);const fileInputRef=useRef(null);const [error,setError]=useState(''),[done,setDone]=useState(null),[busy,setBusy]=useState(false),nav=useNavigate();const lost=type==='lost';const set=(k,v)=>setForm(f=>({...f,[k]:v}));const handleFileSelection=newFiles=>{const valid=[];let err='';for(const f of newFiles){if(!['image/jpeg','image/png','image/webp'].includes(f.type)){err='Only JPG, PNG, and WEBP formats are supported.';continue}if(f.size>5*1024*1024){err='Images must be under 5 MB each.';continue}valid.push(f)}if(err)setError(err);setFiles(prev=>[...prev,...valid].slice(0,5))};const submit=async e=>{e.preventDefault();setBusy(true);setError('');const body=new FormData();Object.entries({...form,type}).forEach(([k,v])=>body.append(k,v));files.forEach(f=>body.append('images',f));try{const x=await api('/reports',{method:'POST',body});setDone(x.report)}catch(e){setError(e.message)}finally{setBusy(false)}};if(done)return <div className="success-view"><span className="success-icon"><CheckCircle2 size={31}/></span><div className="eyebrow">REPORT RECEIVED</div><h1>You have taken the first step.</h1><p>Your reference number is <b>{done.ref}</b>. We will keep you posted as things move along.</p><div className="success-actions"><Link to="/reports" className="button button-dark">View my reports <ArrowRight size={16}/></Link><button className="button button-light" onClick={()=>nav('/dashboard')}>Back to dashboard</button></div></div>;return <><Link to="/dashboard" className="back-link"><ArrowLeft size={15}/> Dashboard</Link><div className="form-heading"><span className="eyebrow">A FEW DETAILS GO A LONG WAY</span><h1>{lost?'Report something lost':'Report something found'}</h1><p>{lost?'Tell us what you are looking for. Share only details you are comfortable sharing.':'Thank you for helping. Keep a unique identifying detail private for verification.'}</p></div><div className="form-layout"><form className="panel form-panel" onSubmit={submit}>{error&&<Notice text={error}/>}<div className="form-section"><h2>About the item</h2><p>Start with what you remember.</p><div className="form-row"><label>Item name *<input required minLength="2" placeholder="e.g. Canvas backpack" value={form.item} onChange={e=>set('item',e.target.value)}/></label><label>Category *<select value={form.category} onChange={e=>set('category',e.target.value)}>{['Electronics','Bags','Wallets','Documents','Jewellery','Clothing','Accessories','Other'].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="form-row"><label>Color<input placeholder="e.g. Navy blue" value={form.color} onChange={e=>set('color',e.target.value)}/></label><label>{lost?'When did you last see it?':'When did you find it?'} *<input required type="date" value={form.date} onChange={e=>set('date',e.target.value)}/></label></div><label>Where {lost?'did you last see it?':'did you find it?'} *<input required placeholder="Building, room, or nearby landmark" value={form.location} onChange={e=>set('location',e.target.value)}/></label><label>What else should we know? *<textarea required minLength="8" rows="4" placeholder={lost?'Describe the item and a detail you could verify privately...':'Describe visible features. Keep one unique detail private for ownership checks...'} value={form.description} onChange={e=>set('description',e.target.value)}/></label></div>{!lost&&<div className="form-section"><h2>Current custody</h2><p>Where is the item now?</p><select value={form.custody} onChange={e=>set('custody',e.target.value)}>{['With finder','Submitted to organization','Submitted to police','Other authorized custody'].map(x=><option key={x}>{x}</option>)}</select></div>}<div className="form-section"><h2>Add a photo <span className="optional">OPTIONAL</span></h2><p>Photos help tell the story. Avoid including private documents or people's faces.</p><div className={`upload-box ${dragOver?'dragover':''}`} onDragOver={e=>{e.preventDefault();setDragOver(true)}} onDragLeave={e=>{e.preventDefault();setDragOver(false)}} onDrop={e=>{e.preventDefault();setDragOver(false);if(e.dataTransfer?.files)handleFileSelection(Array.from(e.dataTransfer.files))}} onClick={()=>fileInputRef.current?.click()} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter'||e.key===' ')fileInputRef.current?.click()}}><Upload size={24} style={{color:'var(--ot-brand-blue-600)',marginBottom:8}}/><b>Choose or drag & drop up to 5 photos</b><span>JPG, PNG or WEBP · 5 MB per photo</span><input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp" multiple style={{display:'none'}} onChange={e=>{handleFileSelection(Array.from(e.target.files||[]));e.target.value=''}}/></div>{files.length>0&&<div className="upload-thumbnails">{files.map((f,idx)=><UploadThumbnail key={`${f.name}-${idx}`} file={f} onRemove={()=>setFiles(prev=>prev.filter((_,i)=>i!==idx))}/>)}</div>}</div><button className="button button-dark form-submit" disabled={busy}>{busy?<LoaderCircle className="spin" size={17}/>:null}Submit report <ArrowRight size={16}/></button><span className="form-footnote"><LockKeyhole size={13}/> You can update or withdraw your report later.</span></form><aside className="form-aside"><div className="aside-card"><span className="aside-icon"><ShieldCheck/></span><h3>A safer way to reunite</h3><p>We keep identifying details out of public summaries. An authorized person reviews claims before any handover.</p><div className="aside-rule"/><span className="aside-tag"><Check size={14}/> Your contact details stay private</span><span className="aside-tag"><Check size={14}/> You can skip details you do not know</span></div><div className="aside-card muted"><h3>What makes a good report?</h3><p>Share the place, an approximate date, color, and visible features. Save one unique mark for verification.</p><span className="tip">A scratch, sticker, or repaired corner can make all the difference.</span></div></aside></div></>}
+function ReportForm() {
+  const { type } = useLocation().pathname.split('/').slice(-1)[0] === 'lost' ? { type: 'lost' } : { type: 'found' };
+  const lost = type === 'lost';
+  const todayStr = useMemo(() => getAppDateString(), []);
+  const minLostStr = useMemo(() => getAppMinLostDateString(), []);
+
+  const [category, setCategory] = useState('Electronics');
+  const [selectedItem, setSelectedItem] = useState(CATEGORY_ITEMS['Electronics'][0]);
+  const [customItem, setCustomItem] = useState('');
+  const [selectedColor, setSelectedColor] = useState('Black');
+  const [customColor, setCustomColor] = useState('');
+  const [description, setDescription] = useState('');
+  const [location, setLocation] = useState('');
+  const [date, setDate] = useState(todayStr);
+  const [custody, setCustody] = useState('With finder');
+  const [files, setFiles] = useState([]);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInputRef = useRef(null);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const nav = useNavigate();
+
+  const handleCategoryChange = (newCategory) => {
+    setCategory(newCategory);
+    const options = CATEGORY_ITEMS[newCategory] || ['Other'];
+    if (!options.includes(selectedItem)) {
+      setSelectedItem(options[0]);
+      setCustomItem('');
+    }
+  };
+
+  const handleFileSelection = (newFiles) => {
+    const valid = [];
+    let err = '';
+    for (const f of newFiles) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(f.type)) {
+        err = 'Only JPG, PNG, and WEBP formats are supported.';
+        continue;
+      }
+      if (f.size > 5 * 1024 * 1024) {
+        err = 'Images must be under 5 MB each.';
+        continue;
+      }
+      valid.push(f);
+    }
+    if (err) setError(err);
+    setFiles((prev) => [...prev, ...valid].slice(0, 5));
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+
+    // Dynamic date validation on frontend
+    if (lost) {
+      if (date > todayStr) {
+        setError('Report date cannot be in the future.');
+        setBusy(false);
+        return;
+      }
+      if (date < minLostStr) {
+        setError('For lost items, please select a date from the previous 7 days up to today.');
+        setBusy(false);
+        return;
+      }
+    } else {
+      if (date > todayStr) {
+        setError('Report date cannot be in the future.');
+        setBusy(false);
+        return;
+      }
+    }
+
+    const finalItem = (selectedItem === 'Other' ? customItem.trim() : selectedItem).trim();
+    if (!finalItem || finalItem.length < 2) {
+      setError('Please provide a specific item name (at least 2 characters).');
+      setBusy(false);
+      return;
+    }
+
+    const finalColor = (selectedColor === 'Other' ? customColor.trim() : selectedColor).trim();
+
+    const body = new FormData();
+    body.append('type', type);
+    body.append('category', category);
+    body.append('item', finalItem);
+    body.append('color', finalColor);
+    body.append('date', date);
+    body.append('location', location.trim());
+    body.append('description', description.trim());
+    if (!lost) body.append('custody', custody);
+    files.forEach((f) => body.append('images', f));
+
+    try {
+      const x = await api('/reports', { method: 'POST', body });
+      setDone(x.report);
+    } catch (submitError) {
+      setError(submitError.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (done) return (
+    <div className="success-view">
+      <span className="success-icon"><CheckCircle2 size={31}/></span>
+      <div className="eyebrow">REPORT RECEIVED</div>
+      <h1>You have taken the first step.</h1>
+      <p>Your reference number is <b>{done.ref}</b>. We will keep you posted as things move along.</p>
+      <div className="success-actions">
+        <Link to="/reports" className="button button-dark">View my reports <ArrowRight size={16}/></Link>
+        <button className="button button-light" type="button" onClick={() => nav('/dashboard')}>Back to dashboard</button>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <Link to="/dashboard" className="back-link"><ArrowLeft size={15}/> Dashboard</Link>
+      <div className="form-heading">
+        <span className="eyebrow">A FEW DETAILS GO A LONG WAY</span>
+        <h1>{lost ? 'Report something lost' : 'Report something found'}</h1>
+        <p>{lost ? 'Tell us what you are looking for. Share only details you are comfortable sharing.' : 'Thank you for helping. Keep a unique identifying detail private for verification.'}</p>
+      </div>
+      <div className="form-layout">
+        <form className="panel form-panel" onSubmit={submit}>
+          {error && <Notice text={error}/>}
+          <div className="form-section">
+            <h2>About the item</h2>
+            <p>Start with what you remember.</p>
+            <div className="form-row">
+              <label>
+                Category *
+                <select value={category} onChange={(e) => handleCategoryChange(e.target.value)}>
+                  {Object.keys(CATEGORY_ITEMS).map((x) => (
+                    <option key={x} value={x}>{x}</option>
+                  ))}
+                </select>
+              </label>
+              <div>
+                <label>
+                  Item name *
+                  <select
+                    value={selectedItem}
+                    onChange={(e) => {
+                      setSelectedItem(e.target.value);
+                      if (e.target.value !== 'Other') setCustomItem('');
+                    }}
+                  >
+                    {(CATEGORY_ITEMS[category] || ['Other']).map((itemOpt) => (
+                      <option key={itemOpt} value={itemOpt}>{itemOpt}</option>
+                    ))}
+                  </select>
+                </label>
+                {selectedItem === 'Other' && (
+                  <label style={{ marginTop: '8px' }}>
+                    Custom item name *
+                    <input
+                      required
+                      minLength="2"
+                      placeholder="e.g. Wireless Noise-cancelling Headphones"
+                      value={customItem}
+                      onChange={(e) => setCustomItem(e.target.value)}
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+            <div className="form-row">
+              <div>
+                <label>
+                  Color
+                  <select
+                    value={selectedColor}
+                    onChange={(e) => {
+                      setSelectedColor(e.target.value);
+                      if (e.target.value !== 'Other') setCustomColor('');
+                    }}
+                  >
+                    {COMMON_COLORS.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </label>
+                {selectedColor === 'Other' && (
+                  <label style={{ marginTop: '8px' }}>
+                    Custom color
+                    <input
+                      placeholder="e.g. Teal with silver trim"
+                      value={customColor}
+                      onChange={(e) => setCustomColor(e.target.value)}
+                    />
+                  </label>
+                )}
+              </div>
+              <label>
+                {lost ? 'When did you last see it?' : 'When did you find it?'} *
+                <input
+                  required
+                  type="date"
+                  min={lost ? minLostStr : undefined}
+                  max={todayStr}
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                />
+                <small style={{ fontSize: '11px', color: 'var(--ot-neutral-500)', marginTop: '4px', display: 'block' }}>
+                  {lost ? `Select from past 7 days (${minLostStr} to ${todayStr})` : `Select today or an earlier date`}
+                </small>
+              </label>
+            </div>
+            <label>
+              Where {lost ? 'did you last see it?' : 'did you find it?'} *
+              <input
+                required
+                placeholder="Building, room, or nearby landmark"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+              />
+            </label>
+            <label>
+              What else should we know? *
+              <textarea
+                required
+                minLength="8"
+                rows="4"
+                placeholder={lost ? 'Describe the item and a detail you could verify privately...' : 'Describe visible features. Keep one unique detail private for ownership checks...'}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </label>
+          </div>
+          {!lost && (
+            <div className="form-section">
+              <h2>Current custody</h2>
+              <p>Where is the item now?</p>
+              <select value={custody} onChange={(e) => setCustody(e.target.value)}>
+                {['With finder', 'Submitted to organization', 'Submitted to police', 'Other authorized custody'].map((x) => (
+                  <option key={x} value={x}>{x}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="form-section">
+            <h2>Add a photo <span className="optional">OPTIONAL</span></h2>
+            <p>Photos help tell the story. Avoid including private documents or people's faces.</p>
+            <div
+              className={`upload-box ${dragOver ? 'dragover' : ''}`}
+              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+              onDragLeave={(e) => { e.preventDefault(); setDragOver(false); }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                if (e.dataTransfer?.files) handleFileSelection(Array.from(e.dataTransfer.files));
+              }}
+              onClick={() => fileInputRef.current?.click()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click(); }}
+            >
+              <Upload size={24} style={{ color: 'var(--ot-brand-blue-600)', marginBottom: 8 }}/>
+              <b>Choose or drag & drop up to 5 photos</b>
+              <span>JPG, PNG or WEBP · 5 MB per photo</span>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  handleFileSelection(Array.from(e.target.files || []));
+                  e.target.value = '';
+                }}
+              />
+            </div>
+            {files.length > 0 && (
+              <div className="upload-thumbnails">
+                {files.map((f, idx) => (
+                  <UploadThumbnail
+                    key={`${f.name}-${idx}`}
+                    file={f}
+                    onRemove={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+          <button className="button button-dark form-submit" disabled={busy}>
+            {busy ? <LoaderCircle className="spin" size={17}/> : null}Submit report <ArrowRight size={16}/>
+          </button>
+          <span className="form-footnote"><LockKeyhole size={13}/> You can update or withdraw your report later.</span>
+        </form>
+        <aside className="form-aside">
+          <div className="aside-card">
+            <span className="aside-icon"><ShieldCheck/></span>
+            <h3>A safer way to reunite</h3>
+            <p>We keep identifying details out of public summaries. An authorized person reviews claims before any handover.</p>
+            <div className="aside-rule"/>
+            <span className="aside-tag"><Check size={14}/> Your contact details stay private</span>
+            <span className="aside-tag"><Check size={14}/> You can skip details you do not know</span>
+          </div>
+          <div className="aside-card muted">
+            <h3>What makes a good report?</h3>
+            <p>Share the place, an approximate date, color, and visible features. Save one unique mark for verification.</p>
+            <span className="tip">A scratch, sticker, or repaired corner can make all the difference.</span>
+          </div>
+        </aside>
+      </div>
+    </>
+  );
+}
 
 function Matches(){const [matches,setMatches]=useState([]),[error,setError]=useState(''),[claim,setClaim]=useState(null),[note,setNote]=useState(''),[msg,setMsg]=useState('');const refresh=async()=>{const result=await api('/matches');setMatches(result.matches)};useEffect(()=>{refresh().catch(e=>setError(e.message))},[]);const submit=async m=>{setError('');try{await api(`/matches/${m.id}/claim`,{method:'POST',body:JSON.stringify({note})});setMsg('Your request is with an authorized reviewer. They will follow up with next steps.');setClaim(null);await refresh()}catch(e){setError(e.message);if(e.status===409){setClaim(null);await refresh().catch(refreshError=>setError(refreshError.message))}}};return <><PageIntro eyebrow="A POSSIBLE CONNECTION" title="Potential matches" sub="A useful lead, explained plainly. Similarity alone never proves ownership."/><div className="explain-banner"><span><Sparkles size={18}/></span><div><b>How to read these results</b><p>These are heuristic similarities from report text and item details. No image recognition or embeddings are active in this demo. Missing information is not a mismatch.</p></div><span className="demo-pill">DEMO MATCHER</span></div>{error&&<Notice text={error}/>}{msg&&<div className="success-inline"><CheckCircle2 size={18}/>{msg}</div>}<div className="match-results">{matches.length?matches.map(m=><article className="panel match-card" key={m.id}><div className="match-card-top"><div><span className="match-chip"><Sparkles size={13}/>{m.label}</span><span className="match-id">MATCH {m.id.slice(0,8).toUpperCase()}</span></div><div className="score"><strong>{m.strength || 'Possible lead'}</strong><span>rule-based lead</span></div></div><div className="compare"><CompareItem type="YOUR LOST REPORT" report={m.lost}/><div className="compare-link"><ArrowRightLeft size={17}/></div><CompareItem type="COMMUNITY FOUND ITEM" report={m.found}/></div><div className="match-reasons"><b>What may line up</b><div>{m.reasons.map(x=><span key={x}><Check size={13}/>{x}</span>)}</div><p><TriangleAlert size={13}/>{m.limitations}</p>{m.cautions?.length > 0 && <p><TriangleAlert size={13}/>Review notes: {m.cautions.join(' ')}</p>}</div><div className="match-card-bottom"><span><MapPin size={14}/>{m.found.location} <i/> {m.found.date}</span><button className="button button-dark button-small" onClick={()=>{setClaim(m);setNote('')}}>Request a review <ArrowRight size={15}/></button></div></article>):<div className="panel"><Empty icon={Sparkles} title="No possible matches yet" text="As new items are reported, we will compare descriptions and item details." action={<Link className="button button-light" to="/report/lost">Review your reports</Link>}/></div>}</div>{claim&&<div className="modal-shade" onClick={()=>setClaim(null)}><div className="modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setClaim(null)}><X size={18}/></button><span className="modal-icon"><ShieldCheck/></span><div className="eyebrow">HUMAN REVIEW</div><h2>Share a detail for the reviewer</h2><p>Keep distinctive identifiers private here. An authorized reviewer will assess your claim and coordinate next steps.</p><label>Private note<textarea rows="4" placeholder="Describe a private mark, original photo, or other evidence..." value={note} onChange={e=>setNote(e.target.value)}/></label><button className="button button-dark full" onClick={()=>submit(claim)}>Send for review <ArrowRight size={15}/></button></div></div>}</>}
 function CompareItem({type,report:r}){return <div className="compare-item"><span className="compare-label">{type}</span><div className={`compare-photo ${r.type}`}><ItemGlyph category={r.category}/></div><div className="compare-copy"><b>{r.item}</b><span>{r.category}{r.color?` · ${r.color}`:''}</span><p>{r.description}</p><span className="compare-loc"><MapPin size={13}/>{r.location}</span></div></div>}

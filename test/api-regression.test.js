@@ -6,12 +6,14 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { createJsonApplicationRepository } from '../server/data/json-application-repository.js';
 import { notificationDestination } from '../shared/notification-navigation.js';
+import { getAppDateString } from '../shared/item-categories.js';
 
 const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'owntrace-api-test-'));
 const fixturePath = path.join(temporaryRoot, 'fixture.json');
 const uploadsPath = path.join(temporaryRoot, 'uploads');
 const messageUploadsPath = path.join(temporaryRoot, 'private-message-uploads');
 const assetUploadsPath = path.join(temporaryRoot, 'private-asset-uploads');
+const validLostDate = getAppDateString();
 const password = 'TestPass1!';
 const hash = await bcrypt.hash(password, 10);
 const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000002000154a24f9a0000000049454e44ae426082', 'hex');
@@ -146,7 +148,7 @@ test('matching redacts found-report details and report creation rejects another 
   const result = await request('/api/reports', {
     token,
     method: 'POST',
-    body: { type: 'lost', item: 'Green bag', category: 'Bags', description: 'A valid enough report description.', location: 'Area A', date: '2026-01-03', assetId: 'asset-user-b' },
+    body: { type: 'lost', item: 'Green bag', category: 'Bags', description: 'A valid enough report description.', location: 'Area A', date: validLostDate, assetId: 'asset-user-b' },
   });
   assert.equal(result.response.status, 404);
 
@@ -462,7 +464,7 @@ test('a report owner can upload supported images and edit an eligible report wit
   const fields = {
     type: 'lost', item: 'Travel umbrella', category: 'Accessories', color: 'Black',
     description: 'Compact black umbrella with a curved handle.', location: 'North gate',
-    date: '2026-01-05', custody: 'Owner report',
+    date: validLostDate, custody: 'Owner report',
   };
   for (const [name, value] of Object.entries(fields)) form.append(name, value);
   form.append('images', new Blob([png], { type: 'image/png' }), 'umbrella-one.png');
@@ -525,7 +527,7 @@ test('admin moderation and asset archiving preserve records, notify owners, and 
 
   const asset = await request('/api/assets', { token: userAToken, method: 'POST', body: { item: 'Archive test bag', category: 'Bags', description: 'Synthetic archive test asset' } });
   assert.equal(asset.response.status, 201);
-  const reportFields = { type: 'lost', item: 'Archive test bag', category: 'Bags', color: 'Blue', description: 'Synthetic report linked to an item profile.', location: 'Test location', date: '2026-02-01', custody: 'Owner report', assetId: asset.body.asset.id };
+  const reportFields = { type: 'lost', item: 'Archive test bag', category: 'Bags', color: 'Blue', description: 'Synthetic report linked to an item profile.', location: 'Test location', date: validLostDate, custody: 'Owner report', assetId: asset.body.asset.id };
   const linkedReport = await request('/api/reports', { token: userAToken, method: 'POST', body: reportFields });
   assert.equal(linkedReport.response.status, 201);
 

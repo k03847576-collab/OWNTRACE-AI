@@ -3,7 +3,7 @@ import { useRef } from 'react';
 import {
   Activity, Archive, ArrowRight, Building2, Check, ChevronRight, ClipboardList,
   FileCheck2, FileText, Handshake, LayoutDashboard, LoaderCircle,
-  Flag, MapPinned, MessageCircle, Package, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, TriangleAlert, Users, X,
+  Flag, MapPinned, MessageCircle, Package, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, Trash2, TriangleAlert, Users, X,
 } from 'lucide-react';
 import { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -416,14 +416,17 @@ function MatchConfirmationHistory({ verifications, focusedVerificationId = '', o
 
 function AdminMessageCenter({ reports, initialReportId = '' }) {
   const selectedReportIdRef = useRef('');
+  const messagesEndRef = useRef(null);
   const [conversation, setConversation] = useState(null);
   const [conversations, setConversations] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const [draft, setDraft] = useState('');
   const [attachment, setAttachment] = useState(null);
   const [loading, setLoading] = useState('');
   const [sending, setSending] = useState(false);
   const [deleting, setDeleting] = useState('');
   const [error, setError] = useState('');
+
   const refreshConversations = useCallback(async ({ background = false } = {}) => {
     try {
       const result = await adminApi('/admin/messages');
@@ -434,10 +437,23 @@ function AdminMessageCenter({ reports, initialReportId = '' }) {
       return null;
     }
   }, []);
+
   const conversationEntries = useMemo(() => conversations ?? reports
     .filter((report) => report.contactable)
     .map((report) => ({ report, latestMessage: null, unreadCount: 0 })), [conversations, reports]);
+
   const contactableReports = useMemo(() => conversationEntries.map((entry) => entry.report), [conversationEntries]);
+
+  const filteredEntries = useMemo(() => {
+    if (!searchQuery.trim()) return conversationEntries;
+    const q = searchQuery.toLowerCase();
+    return conversationEntries.filter((entry) =>
+      (entry.report.owner?.name && entry.report.owner.name.toLowerCase().includes(q)) ||
+      entry.report.item.toLowerCase().includes(q) ||
+      entry.report.ref.toLowerCase().includes(q)
+    );
+  }, [conversationEntries, searchQuery]);
+
   const loadConversation = useCallback(async (reportId, { markRead = false, background = false } = {}) => {
     if (!background) {
       setLoading(reportId);
@@ -446,8 +462,6 @@ function AdminMessageCenter({ reports, initialReportId = '' }) {
     try {
       if (markRead) await adminApi(`/reports/${reportId}/messages/read`, { method: 'POST' });
       const nextConversation = await adminApi(`/reports/${reportId}/messages`);
-      // Only the currently selected report can update the panel. A slower
-      // request for a previous customer must never replace a newer selection.
       if (canApplyConversationResponse(selectedReportIdRef.current, reportId)) setConversation(nextConversation);
       return nextConversation;
     } catch (requestError) {
@@ -457,6 +471,7 @@ function AdminMessageCenter({ reports, initialReportId = '' }) {
       if (!background && selectedReportIdRef.current === reportId) setLoading('');
     }
   }, []);
+
   const openConversation = useCallback(async (report) => {
     selectedReportIdRef.current = report.id;
     setError(''); setConversation(null); setDraft(''); setAttachment(null);
@@ -467,13 +482,16 @@ function AdminMessageCenter({ reports, initialReportId = '' }) {
       if (selectedReportIdRef.current === report.id) setError(requestError.message);
     }
   }, [loadConversation, refreshConversations]);
+
   useEffect(() => { refreshConversations(); }, [refreshConversations]);
+
   useEffect(() => {
     if (!initialReportId || selectedReportIdRef.current === initialReportId) return;
     const report = contactableReports.find((entry) => entry.id === initialReportId);
     if (report) openConversation(report);
     else setError('That conversation is unavailable.');
   }, [contactableReports, conversation?.report?.id, initialReportId, openConversation]);
+
   useEffect(() => {
     const reportId = conversation?.report?.id;
     const poll = () => {
@@ -484,6 +502,13 @@ function AdminMessageCenter({ reports, initialReportId = '' }) {
     const timer = window.setInterval(poll, 8_000);
     return () => window.clearInterval(timer);
   }, [conversation?.report?.id, loadConversation, refreshConversations]);
+
+  useEffect(() => {
+    if (conversation?.messages) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [conversation?.messages?.length, conversation?.report?.id]);
+
   const send = async () => {
     const body = draft.trim();
     if ((!body && !attachment) || !conversation) return;
@@ -506,6 +531,7 @@ function AdminMessageCenter({ reports, initialReportId = '' }) {
     }
     finally { setSending(false); }
   };
+
   const deleteMessage = async (message) => {
     if (!conversation || message.senderRole !== 'admin' || message.deleted || !window.confirm('Remove this message for both participants? The message content and attachment will no longer be available.')) return;
     setDeleting(message.id); setError('');
@@ -520,41 +546,218 @@ function AdminMessageCenter({ reports, initialReportId = '' }) {
     } catch (requestError) { setError(requestError.message); }
     finally { setDeleting(''); }
   };
+
   const resizeComposer = (event) => {
     const textarea = event.currentTarget;
     textarea.style.height = 'auto';
-    textarea.style.height = `${Math.min(textarea.scrollHeight, 208)}px`;
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 180)}px`;
   };
+
   return <>
     <SectionHeading title="Customer messages" description="Contact the verified owner of a report. Messages refresh automatically while this page is visible. Keep internal claim notes and operational details out of messages." count={contactableReports.length}/>
     {error && <div className="notice">{error}</div>}
-    <div className="admin-message-workspace">
-      <section className="panel admin-panel">
-        <h3>Contact a customer</h3>
-        <p>Select a customer-owned report to view its conversation.</p>
-        <div className="admin-audit-list">
-          {conversationEntries.map((entry) => <button className="admin-audit-row" type="button" key={entry.report.id} onClick={() => openConversation(entry.report)} disabled={loading === entry.report.id} aria-pressed={conversation?.report?.id === entry.report.id}>
-            <span><MessageCircle size={15}/></span><div><b>{entry.report.owner?.name || 'Customer'} · {entry.report.item}</b><small>{entry.report.ref} · {entry.latestMessage ? `${entry.latestMessage.senderRole === 'admin' ? 'You' : 'Customer'}: ${entry.latestMessage.deleted ? 'Message removed' : entry.latestMessage.body || 'Image attachment'}` : 'No messages yet'}</small>{entry.unreadCount > 0 && <small>{entry.unreadCount} unread customer message{entry.unreadCount === 1 ? '' : 's'}</small>}</div><ChevronRight size={15}/>
-          </button>)}
+    <div className="chat-workspace admin-chat-workspace">
+      <aside className="chat-sidebar">
+        <div className="chat-sidebar-header">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+            <span className="chat-sidebar-title">Customer Channels</span>
+            <span className="chat-sidebar-count">{contactableReports.length}</span>
+          </div>
+          <div className="chat-search-wrap">
+            <Search size={14} className="chat-search-icon"/>
+            <input
+              type="text"
+              className="chat-search-input"
+              placeholder="Filter customer reports..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button type="button" className="chat-search-clear" onClick={() => setSearchQuery('')}>
+                <X size={12}/>
+              </button>
+            )}
+          </div>
         </div>
-        {contactableReports.length === 0 && <EmptyState title="No customer-owned reports" text="Customer conversations become available for reports owned by a customer account."/>}
-      </section>
-      {loading && !conversation && <section className="panel admin-panel admin-loading"><LoaderCircle className="spin"/> Loading this customer conversation…</section>}
-      {conversation && <section className="panel admin-panel">
-        <div className="panel-head"><div className="conversation-report-heading"><ConversationReportImage report={conversation.report}/><div><h3>Message customer</h3><p>{conversation.report.ref} · {conversation.report.item} · {conversation.report.owner?.name || 'Customer'}</p></div></div></div>
-        <div className="customer-message-history">
-          {conversation.messages.length ? conversation.messages.map((message) => <div className={`customer-message ${message.senderRole === 'admin' ? 'mine' : 'admin'}`} key={message.id}>
-            <b>{message.senderRole === 'admin' ? 'You' : 'Customer'}</b>
-            {message.deleted ? <p className="message-deleted">Message removed by sender.</p> : <>{message.body && <p>{message.body}</p>}<SecureMessageAttachment message={message}/></>}
-            <div className="message-meta"><small>{new Date(message.createdAt).toLocaleString()}{message.senderRole === 'admin' && message.readAt ? ' · Read' : ''}</small>{message.senderRole === 'admin' && !message.deleted && <button className="text-link message-delete" type="button" disabled={deleting === message.id} onClick={() => deleteMessage(message)}>{deleting === message.id ? 'Removing…' : <><Trash2 size={13}/> Unsend</>}</button>}</div>
-          </div>) : <EmptyState title="No messages yet" text="Start with a clear update about this report."/>}
+
+        <div className="chat-sidebar-list" role="list">
+          {filteredEntries.map((entry) => {
+            const isSelected = conversation?.report?.id === entry.report.id;
+            const snippet = entry.latestMessage
+              ? `${entry.latestMessage.senderRole === 'admin' ? 'You: ' : 'Customer: '}${entry.latestMessage.deleted ? 'Message removed' : (entry.latestMessage.body || 'Image attachment')}`
+              : 'No messages yet';
+            return (
+              <button
+                key={entry.report.id}
+                type="button"
+                className={`chat-convo-item ${isSelected ? 'is-active' : ''} ${entry.unreadCount > 0 ? 'has-unread' : ''}`}
+                onClick={() => openConversation(entry.report)}
+                disabled={loading === entry.report.id}
+              >
+                <div className="chat-convo-avatar">
+                  <ConversationReportImage report={entry.report}/>
+                  {entry.unreadCount > 0 && <span className="chat-unread-dot"/>}
+                </div>
+                <div className="chat-convo-content">
+                  <div className="chat-convo-top">
+                    <strong className="chat-convo-name">{entry.report.owner?.name || 'Customer'}</strong>
+                    <span className="chat-convo-time">{entry.report.ref}</span>
+                  </div>
+                  <div className="chat-convo-meta">
+                    <span className="chat-convo-ref">{entry.report.item}</span>
+                  </div>
+                  <p className="chat-convo-snippet">{snippet}</p>
+                </div>
+                {entry.unreadCount > 0 && (
+                  <span className="chat-unread-badge">{entry.unreadCount}</span>
+                )}
+              </button>
+            );
+          })}
+          {contactableReports.length === 0 && (
+            <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--ot-neutral-400)', fontSize: '11px' }}>
+              No customer reports available.
+            </div>
+          )}
         </div>
-        <label>Message<textarea className="message-composer-input" maxLength="1500" rows="3" value={draft} onChange={(event) => setDraft(event.target.value)} onInput={resizeComposer} placeholder="Write a customer-facing update. Do not include private claim notes."/></label>
-        <div className="message-compose-actions">
-          <ImageAttachmentPicker file={attachment} onSelect={setAttachment} onRemove={() => setAttachment(null)} disabled={sending}/>
-          <button className="button button-dark button-small" type="button" disabled={sending || (!draft.trim() && !attachment)} onClick={send}>{sending ? <LoaderCircle className="spin" size={15}/> : <MessageCircle size={15}/>} {sending ? 'Sending…' : 'Send message'}</button>
-        </div>
-      </section>}
+      </aside>
+
+      <main className="chat-main">
+        {loading && !conversation ? (
+          <div className="admin-loading" style={{ height: '360px' }}>
+            <LoaderCircle className="spin" size={24}/>
+            <span>Loading customer conversation…</span>
+          </div>
+        ) : conversation ? (
+          <>
+            <header className="chat-header">
+              <div className="chat-header-info">
+                <div className="chat-header-thumb">
+                  <ConversationReportImage report={conversation.report}/>
+                </div>
+                <div className="chat-header-text">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <h2>{conversation.report.owner?.name || 'Customer'}</h2>
+                    <span className="chat-header-ref">{conversation.report.ref}</span>
+                  </div>
+                  <div className="chat-header-sub">
+                    <span>{conversation.report.item} · {conversation.report.category}</span>
+                    <span className={`status status-${conversation.report.status.toLowerCase().replaceAll(' ', '-')}`} style={{ fontSize: '8px', padding: '1px 6px' }}>
+                      {conversation.report.status}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </header>
+
+            <div className="chat-messages-stream" aria-label={`Messages for ${conversation.report.ref}`}>
+              <div className="chat-security-banner">
+                <ShieldCheck size={14}/>
+                <span>Audited administrative channel. Keep internal claims notes and verification secrets out of this thread.</span>
+              </div>
+
+              {conversation.messages.length > 0 ? (
+                conversation.messages.map((message) => {
+                  const isMine = message.senderRole === 'admin';
+                  return (
+                    <div
+                      key={message.id}
+                      className={`chat-bubble-row ${isMine ? 'chat-row-mine' : 'chat-row-other'}`}
+                    >
+                      <div className={`chat-bubble ${isMine ? 'bubble-mine' : 'bubble-other'}`}>
+                        <div className="chat-bubble-sender">
+                          {isMine ? 'Administrator (You)' : (conversation.report.owner?.name || 'Customer')}
+                        </div>
+
+                        {message.deleted ? (
+                          <p className="chat-bubble-deleted">Message removed by sender.</p>
+                        ) : (
+                          <>
+                            {message.body && <p className="chat-bubble-text">{message.body}</p>}
+                            <SecureMessageAttachment message={message}/>
+                          </>
+                        )}
+
+                        <div className="chat-bubble-footer">
+                          <span className="chat-bubble-time">
+                            {new Date(message.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                            {isMine && message.readAt ? ' · Read by customer' : ''}
+                          </span>
+                          {isMine && !message.deleted && (
+                            <button
+                              type="button"
+                              className="chat-bubble-unsend"
+                              disabled={deleting === message.id}
+                              onClick={() => deleteMessage(message)}
+                            >
+                              {deleting === message.id ? 'Removing…' : <><Trash2 size={11}/> Unsend</>}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="chat-empty-thread">
+                  <MessageCircle size={28}/>
+                  <h3>No messages yet</h3>
+                  <p>Send an update to the customer regarding their report.</p>
+                </div>
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+
+            <footer className="chat-composer-wrap">
+              <div className="chat-composer-box">
+                <textarea
+                  className="chat-composer-textarea"
+                  maxLength={1500}
+                  rows={2}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onInput={resizeComposer}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      send();
+                    }
+                  }}
+                  placeholder="Write a clear customer-facing update. Do not include private claim notes."
+                />
+                <div className="chat-composer-toolbar">
+                  <div className="chat-composer-attachment">
+                    <ImageAttachmentPicker
+                      file={attachment}
+                      onSelect={setAttachment}
+                      onRemove={() => setAttachment(null)}
+                      disabled={sending}
+                    />
+                  </div>
+                  <div className="chat-composer-send">
+                    <small className="chat-composer-hint">Ctrl + Enter to send</small>
+                    <button
+                      type="button"
+                      className="button button-dark button-small"
+                      disabled={sending || (!draft.trim() && !attachment)}
+                      onClick={send}
+                    >
+                      {sending ? <LoaderCircle className="spin" size={14}/> : <Send size={14}/>}
+                      <span>{sending ? 'Sending…' : 'Send'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </footer>
+          </>
+        ) : (
+          <div className="chat-no-selection">
+            <Inbox size={32}/>
+            <h3>Select a customer conversation</h3>
+            <p>Select a customer-owned report from the list on the left to begin.</p>
+          </div>
+        )}
+      </main>
     </div>
   </>;
 }

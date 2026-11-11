@@ -19,6 +19,7 @@ import { createMongoApplicationRepository } from './data/mongodb-repository.js';
 import { findVerifiedUserFromToken, signUserToken } from './services/auth-tokens.js';
 import { buildMatches } from './services/matcher.js';
 import { OWNERSHIP_REVIEW_STATUSES } from '../shared/ownership-verification.js';
+import { getAppDateString, getAppMinLostDateString } from '../shared/item-categories.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -94,10 +95,38 @@ app.use(helmet({
 }));
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
+function detectImageMime(filePath) {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const buffer = Buffer.alloc(12);
+    fs.readSync(fd, buffer, 0, 12, 0);
+    fs.closeSync(fd);
+    if (buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
+    if (buffer[0] === 0xff && buffer[1] === 0xd8) return 'image/jpeg';
+    if (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  } catch {}
+  return null;
+}
+
 if (persistence.mode === 'json' || persistence.mode === 'mongodb') {
   fs.mkdirSync(uploadsDir, { recursive: true });
   fs.mkdirSync(messageUploadsDir, { recursive: true });
   fs.mkdirSync(assetUploadsDir, { recursive: true });
+  app.get('/uploads/*', (req, res) => {
+    const rawPath = req.params[0] || '';
+    const safeFilename = path.basename(rawPath);
+    const filePath = path.resolve(uploadsDir, safeFilename);
+    if (rawPath.includes('..') || path.dirname(filePath) !== uploadsDir || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      return res.status(404).json({ error: 'Image not found.' });
+    }
+    const ext = path.extname(safeFilename).toLowerCase();
+    const mimeMap = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
+    const mimeType = mimeMap[ext] || detectImageMime(filePath) || 'image/jpeg';
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.sendFile(filePath);
+  });
   app.use('/uploads', express.static(uploadsDir));
 }
 
@@ -262,8 +291,44 @@ const claimReviewSchema = z.object({
   verification: ownershipVerificationSchema,
 }).strict();
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const upload = multer({ storage: (persistence.mode === 'json' || persistence.mode === 'mongodb') ? multer.diskStorage({ destination: uploadsDir }) : multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 5 }, fileFilter: (_, file, callback) => callback(null, imageTypes.has(file.mimetype)) });
 const attachmentExtension = (contentType) => ({ 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[contentType] || '');
+const upload = multer({
+  storage: (persistence.mode === 'json' || persistence.mode === 'mongodb')
+    ? multer.diskStorage({
+        destination: uploadsDir,
+        filename: (_req, file, callback) => callback(null, `${crypto.randomUUID()}${attachmentExtension(file.mimetype)}`),
+      })
+    : multer.memoryStorage(),
+  limits: { fileSize: MAX_IMAGE_BYTES, files: 5 },
+  fileFilter: (_, file, callback) => callback(null, imageTypes.has(file.mimetype)),
+});
+
+function validateReportDate(type, dateStr, now = new Date()) {
+  if (!dateStr || typeof dateStr !== 'string') return 'Please select a valid date.';
+  const regex = /^\d{4}-\d{2}-\d{2}$/;
+  if (!regex.test(dateStr)) return 'Date must be in YYYY-MM-DD format.';
+
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const reportDate = new Date(Date.UTC(y, m - 1, d));
+  if (isNaN(reportDate.getTime()) || reportDate.getUTCFullYear() !== y || reportDate.getUTCMonth() !== m - 1 || reportDate.getUTCDate() !== d) {
+    return 'Please select a valid calendar date.';
+  }
+
+  const todayKolkata = getAppDateString(now);
+
+  if (dateStr > todayKolkata) {
+    return 'Report date cannot be in the future.';
+  }
+
+  if (type === 'lost') {
+    const minLostKolkata = getAppMinLostDateString(now);
+    if (dateStr < minLostKolkata) {
+      return 'For lost items, please select a date from the previous 7 days up to today.';
+    }
+  }
+
+  return null;
+}
 const messageAttachmentUpload = multer({
   storage: multer.diskStorage({
     destination: messageUploadsDir,
@@ -377,6 +442,11 @@ app.get('/api/reports', auth, asyncRoute(async (req, res) => {
 app.post('/api/reports', auth, upload.array('images', 5), validateImageContent, asyncRoute(async (req, res) => {
   const parsed = reportSchema.safeParse(req.body);
   if (!parsed.success) { removeTemporaryUploads(req.files); return res.status(400).json({ error: 'Please complete all required fields with valid values.' }); }
+  const dateError = validateReportDate(parsed.data.type, parsed.data.date);
+  if (dateError) {
+    removeTemporaryUploads(req.files);
+    return res.status(400).json({ error: dateError });
+  }
   const images = (req.files || []).map((file) => `/uploads/${file.filename}`);
   let report;
   try {
@@ -396,6 +466,12 @@ app.get('/api/reports/:id', auth, asyncRoute(async (req, res) => {
 app.patch('/api/reports/:id', auth, role('user'), asyncRoute(async (req, res) => {
   const parsed = reportUpdateSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Please provide valid report details.' });
+  if (parsed.data.date) {
+    const existing = await repository.getReport(req.user, req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Report not found.' });
+    const dateError = validateReportDate(existing.type, parsed.data.date);
+    if (dateError) return res.status(400).json({ error: dateError });
+  }
   const result = await repository.updateOwnReport(req.user, req.params.id, parsed.data);
   if (result.kind === 'not_found') return res.status(404).json({ error: 'Report not found.' });
   if (result.kind === 'claim_workflow_active') return res.status(409).json({ error: 'This report cannot be edited while its ownership claim is active.' });
@@ -658,10 +734,10 @@ app.use((error, req, res, next) => {
 const webDist = path.join(projectRoot, 'dist');
 if (fs.existsSync(webDist)) {
   app.use(express.static(webDist));
-  app.get('*', (req, res, next) => req.path.startsWith('/api/') ? next() : res.sendFile(path.join(webDist, 'index.html')));
+  app.get('*', (req, res, next) => (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) ? next() : res.sendFile(path.join(webDist, 'index.html')));
 }
 
-export { app, repository };
+export { app, repository, validateReportDate };
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   app.listen(port, () => console.log(`OWNTRACE API listening on ${port} (${demo ? 'demo' : 'configured'} mode; ${persistence.mode} persistence)`));
 }
