@@ -1109,6 +1109,48 @@ export class MongoApplicationRepository {
     await this.#audit({ actor: actor.id, action: 'organization.updated', record: organizationId });
     return cleanDoc(result);
   }
+
+  async saveUpload(filename, { data, mimetype }) {
+    if (!filename || !data) return;
+    await this.#db.collection('uploads').updateOne(
+      { _id: filename },
+      { $set: { _id: filename, filename, data: Buffer.from(data), mimetype, createdAt: new Date() } },
+      { upsert: true }
+    );
+  }
+
+  async getUpload(filename) {
+    if (!filename) return null;
+    return this.#db.collection('uploads').findOne({ _id: filename });
+  }
+
+  async saveMessageUpload(filename, { data, mimetype }) {
+    if (!filename || !data) return;
+    await this.#db.collection('message_uploads').updateOne(
+      { _id: filename },
+      { $set: { _id: filename, filename, data: Buffer.from(data), mimetype, createdAt: new Date() } },
+      { upsert: true }
+    );
+  }
+
+  async getMessageUpload(filename) {
+    if (!filename) return null;
+    return this.#db.collection('message_uploads').findOne({ _id: filename });
+  }
+
+  async saveAssetUpload(filename, { data, mimetype }) {
+    if (!filename || !data) return;
+    await this.#db.collection('asset_uploads').updateOne(
+      { _id: filename },
+      { $set: { _id: filename, filename, data: Buffer.from(data), mimetype, createdAt: new Date() } },
+      { upsert: true }
+    );
+  }
+
+  async getAssetUpload(filename) {
+    if (!filename) return null;
+    return this.#db.collection('asset_uploads').findOne({ _id: filename });
+  }
 }
 
 export async function createMongoApplicationRepository({ connectionString, dbName = 'owntrace', pool = {} }) {

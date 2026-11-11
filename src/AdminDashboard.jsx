@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useRef } from 'react';
 import {
   Activity, Archive, ArrowRight, Building2, Check, ChevronRight, ClipboardList,
-  FileCheck2, FileText, Handshake, LayoutDashboard, LoaderCircle,
+  FileCheck2, FileText, Handshake, Inbox, LayoutDashboard, LoaderCircle,
   Flag, MapPinned, MessageCircle, Package, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, Trash2, TriangleAlert, Users, X,
 } from 'lucide-react';
 import { useMemo } from 'react';

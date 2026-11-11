@@ -112,21 +112,53 @@ if (persistence.mode === 'json' || persistence.mode === 'mongodb') {
   fs.mkdirSync(uploadsDir, { recursive: true });
   fs.mkdirSync(messageUploadsDir, { recursive: true });
   fs.mkdirSync(assetUploadsDir, { recursive: true });
-  app.get('/uploads/*', (req, res) => {
+  if (persistence.mode === 'mongodb' && repository.saveUpload) {
+    try {
+      if (fs.existsSync(uploadsDir)) {
+        for (const f of fs.readdirSync(uploadsDir)) {
+          const full = path.join(uploadsDir, f);
+          if (fs.statSync(full).isFile()) {
+            const ext = path.extname(f).toLowerCase();
+            const mimeMap = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
+            repository.saveUpload(f, {
+              data: fs.readFileSync(full),
+              mimetype: mimeMap[ext] || 'image/jpeg',
+            }).catch(() => {});
+          }
+        }
+      }
+    } catch {}
+  }
+  app.get('/uploads/*', asyncRoute(async (req, res) => {
     const rawPath = req.params[0] || '';
     const safeFilename = path.basename(rawPath);
     const filePath = path.resolve(uploadsDir, safeFilename);
-    if (rawPath.includes('..') || path.dirname(filePath) !== uploadsDir || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-      return res.status(404).json({ error: 'Image not found.' });
-    }
-    const ext = path.extname(safeFilename).toLowerCase();
     const mimeMap = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
-    const mimeType = mimeMap[ext] || detectImageMime(filePath) || 'image/jpeg';
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Disposition', 'inline');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-    return res.sendFile(filePath);
-  });
+    if (!rawPath.includes('..') && path.dirname(filePath) === uploadsDir && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      const ext = path.extname(safeFilename).toLowerCase();
+      const mimeType = mimeMap[ext] || detectImageMime(filePath) || 'image/jpeg';
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.sendFile(filePath);
+    }
+    if (persistence.mode === 'mongodb' && repository.getUpload) {
+      try {
+        const uploadDoc = await repository.getUpload(safeFilename);
+        if (uploadDoc && uploadDoc.data) {
+          try { fs.writeFileSync(filePath, uploadDoc.data); } catch {}
+          res.setHeader('Content-Type', uploadDoc.mimetype || 'image/jpeg');
+          res.setHeader('Content-Disposition', 'inline');
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          const buffer = Buffer.isBuffer(uploadDoc.data) ? uploadDoc.data : Buffer.from(uploadDoc.data.buffer || uploadDoc.data);
+          return res.send(buffer);
+        }
+      } catch (err) {
+        console.error('Failed to retrieve upload from MongoDB:', err);
+      }
+    }
+    return res.status(404).json({ error: 'Image not found.' });
+  }));
   app.use('/uploads', express.static(uploadsDir));
 }
 
@@ -448,6 +480,18 @@ app.post('/api/reports', auth, upload.array('images', 5), validateImageContent, 
     return res.status(400).json({ error: dateError });
   }
   const images = (req.files || []).map((file) => `/uploads/${file.filename}`);
+  if (persistence.mode === 'mongodb' && repository.saveUpload) {
+    for (const file of req.files || []) {
+      try {
+        await repository.saveUpload(file.filename, {
+          data: fs.readFileSync(file.path),
+          mimetype: file.mimetype,
+        });
+      } catch (err) {
+        console.error('Failed to persist upload to MongoDB:', err);
+      }
+    }
+  }
   let report;
   try {
     report = await repository.createReport(req.user, { ...parsed.data, privateIdentifierHash: parsed.data.privateIdentifier ? hashSecret(parsed.data.privateIdentifier) : null, images });
@@ -526,7 +570,20 @@ app.get('/api/messages/:id/attachment', auth, role('user', 'admin'), asyncRoute(
   const result = await repository.getMessageAttachment(req.user, req.params.id);
   if (!result) return res.set('Cache-Control', 'no-store').status(404).json({ error: 'Attachment not found.' });
   const filePath = path.resolve(messageUploadsDir, result.attachment.storageKey);
-  if (path.dirname(filePath) !== messageUploadsDir || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+  if (path.dirname(filePath) !== messageUploadsDir) {
+    return res.set('Cache-Control', 'no-store').status(404).json({ error: 'Attachment not found.' });
+  }
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    if (persistence.mode === 'mongodb' && repository.getMessageUpload) {
+      const doc = await repository.getMessageUpload(result.attachment.storageKey);
+      if (doc && doc.data) {
+        try { fs.writeFileSync(filePath, doc.data); } catch {}
+        return res
+          .set('Cache-Control', 'private, no-store')
+          .type(result.attachment.contentType || doc.mimetype)
+          .send(Buffer.isBuffer(doc.data) ? doc.data : Buffer.from(doc.data.buffer || doc.data));
+      }
+    }
     return res.set('Cache-Control', 'no-store').status(404).json({ error: 'Attachment not found.' });
   }
   return res
@@ -547,6 +604,16 @@ app.post('/api/reports/:id/messages', auth, role('user', 'admin'), messageAttach
   if (!body.trim() && !req.messageAttachment) {
     cleanupAttachment();
     return res.set('Cache-Control', 'no-store').status(400).json({ error: 'Enter a message or attach an image.' });
+  }
+  if (req.file && persistence.mode === 'mongodb' && repository.saveMessageUpload) {
+    try {
+      await repository.saveMessageUpload(req.file.filename, {
+        data: fs.readFileSync(req.file.path),
+        mimetype: req.file.mimetype,
+      });
+    } catch (err) {
+      console.error('Failed to persist message upload to MongoDB:', err);
+    }
   }
   let result;
   try {
@@ -612,7 +679,20 @@ app.get('/api/assets/:id/image', auth, asyncRoute(async (req, res, next) => {
   const result = await repository.getAssetImage(req.user, req.params.id);
   if (!result) return res.set('Cache-Control', 'no-store').status(404).json({ error: 'Asset image not found.' });
   const filePath = path.resolve(assetUploadsDir, result.attachment.storageKey);
-  if (path.dirname(filePath) !== assetUploadsDir || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+  if (path.dirname(filePath) !== assetUploadsDir) {
+    return res.set('Cache-Control', 'no-store').status(404).json({ error: 'Asset image not found.' });
+  }
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    if (persistence.mode === 'mongodb' && repository.getAssetUpload) {
+      const doc = await repository.getAssetUpload(result.attachment.storageKey);
+      if (doc && doc.data) {
+        try { fs.writeFileSync(filePath, doc.data); } catch {}
+        return res
+          .set('Cache-Control', 'private, no-store')
+          .type(result.attachment.contentType || doc.mimetype)
+          .send(Buffer.isBuffer(doc.data) ? doc.data : Buffer.from(doc.data.buffer || doc.data));
+      }
+    }
     return res.set('Cache-Control', 'no-store').status(404).json({ error: 'Asset image not found.' });
   }
   return res
@@ -625,6 +705,16 @@ app.get('/api/assets/:id/image', auth, asyncRoute(async (req, res, next) => {
 app.post('/api/assets', auth, assetImageUpload.single('image'), validateAssetImage, asyncRoute(async (req, res) => {
   const parsed = z.object({ item: z.string().min(2), category: z.string(), brand: z.string().optional(), color: z.string().optional(), description: z.string().max(1000).optional(), privateIdentifier: z.string().max(120).optional() }).safeParse(req.body);
   if (!parsed.success) { removeTemporaryUploads(req.file ? [req.file] : []); return res.status(400).json({ error: 'Please provide an item name and category.' }); }
+  if (req.file && persistence.mode === 'mongodb' && repository.saveAssetUpload) {
+    try {
+      await repository.saveAssetUpload(req.file.filename, {
+        data: fs.readFileSync(req.file.path),
+        mimetype: req.file.mimetype,
+      });
+    } catch (err) {
+      console.error('Failed to persist asset upload to MongoDB:', err);
+    }
+  }
   let asset;
   try {
     asset = await repository.createAsset(req.user, {

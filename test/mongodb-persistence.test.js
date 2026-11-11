@@ -460,3 +460,67 @@ test('Admin session invalidation: existing JWTs become invalid after reset, new 
   assert.equal(freshSession.tokenVersion, 1);
   assert.equal(freshSession.role, 'admin');
 });
+
+test('MongoApplicationRepository persists and retrieves binary uploads, message uploads, and asset uploads', async () => {
+  const collections = new Map();
+  function getCol(name) {
+    if (!collections.has(name)) collections.set(name, new Map());
+    return collections.get(name);
+  }
+
+  const mockDb = {
+    collection(name) {
+      const col = getCol(name);
+      return {
+        async updateOne(filter, update, options) {
+          if (options?.upsert && !col.has(filter._id)) {
+            col.set(filter._id, { ...update.$set });
+            return { acknowledged: true, upsertedId: filter._id };
+          }
+          if (col.has(filter._id) && update.$set) {
+            col.set(filter._id, { ...col.get(filter._id), ...update.$set });
+            return { acknowledged: true, modifiedCount: 1 };
+          }
+          return { acknowledged: true };
+        },
+        async findOne(query) {
+          return col.get(query._id) || null;
+        },
+      };
+    },
+  };
+
+  const repo = new MongoApplicationRepository({ client: null, db: mockDb });
+
+  // 1. Report Uploads
+  const imgData = Buffer.from('fake-image-bytes');
+  await repo.saveUpload('report-1.jpg', { data: imgData, mimetype: 'image/jpeg' });
+  const retrievedImg = await repo.getUpload('report-1.jpg');
+  assert.ok(retrievedImg);
+  assert.equal(retrievedImg.filename, 'report-1.jpg');
+  assert.equal(retrievedImg.mimetype, 'image/jpeg');
+  assert.deepEqual(retrievedImg.data, imgData);
+
+  // 2. Message Uploads
+  const msgData = Buffer.from('fake-msg-bytes');
+  await repo.saveMessageUpload('msg-att-1.png', { data: msgData, mimetype: 'image/png' });
+  const retrievedMsg = await repo.getMessageUpload('msg-att-1.png');
+  assert.ok(retrievedMsg);
+  assert.equal(retrievedMsg.filename, 'msg-att-1.png');
+  assert.equal(retrievedMsg.mimetype, 'image/png');
+  assert.deepEqual(retrievedMsg.data, msgData);
+
+  // 3. Asset Uploads
+  const assetData = Buffer.from('fake-asset-bytes');
+  await repo.saveAssetUpload('asset-1.webp', { data: assetData, mimetype: 'image/webp' });
+  const retrievedAsset = await repo.getAssetUpload('asset-1.webp');
+  assert.ok(retrievedAsset);
+  assert.equal(retrievedAsset.filename, 'asset-1.webp');
+  assert.equal(retrievedAsset.mimetype, 'image/webp');
+  assert.deepEqual(retrievedAsset.data, assetData);
+
+  // 4. Missing items return null
+  assert.equal(await repo.getUpload('nonexistent.jpg'), null);
+  assert.equal(await repo.getMessageUpload('nonexistent.png'), null);
+  assert.equal(await repo.getAssetUpload('nonexistent.webp'), null);
+});
