@@ -62,10 +62,9 @@ async function getActiveGeminiModel(apiKey) {
 
       const priority = [
         process.env.GEMINI_MODEL,
-        'gemini-3.8-flash',
         'gemini-2.5-flash',
-        'gemini-2.0-flash',
-        'gemini-1.5-flash',
+        'gemini-flash-latest',
+        'gemini-2.5-pro',
       ].filter(Boolean);
 
       for (const pref of priority) {
@@ -81,17 +80,12 @@ async function getActiveGeminiModel(apiKey) {
         lastModelDiscoveryTime = now;
         return contentModels[0];
       }
-    } else {
-      const errJson = await res.json().catch(() => null);
-      if (errJson?.error?.message) {
-        console.warn('Google Models API message:', errJson.error.message);
-      }
     }
   } catch (err) {
     console.warn('Google Model discovery probe error:', err.message);
   }
 
-  return process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+  return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 }
 
 /**
@@ -175,19 +169,18 @@ Decision Rules:
 You must respond ONLY with a raw JSON object in this exact structure:
 {
   "status": "VALID" | "INVALID" | "UNCERTAIN",
-  "detectedObject": "Specific name of primary object visible (e.g. Laptop, Water Bottle, Backpack, Shoes, Shirt, Spectacles, or Unclear)",
+  "detectedObject": "Specific name of primary object visible (e.g. Laptop, Smartphone, Water Bottle, Backpack, Shoes, Shirt, Spectacles, or Unclear)",
   "confidence": 0.95,
   "reason": "Brief explanation of your visual assessment"
 }`;
 
     const discovered = await getActiveGeminiModel(apiKey);
     const modelsToTry = [
-      'gemini-3.8-flash',
-      discovered,
       process.env.GEMINI_MODEL,
       'gemini-2.5-flash',
-      'gemini-2.0-flash',
-      'gemini-1.5-flash',
+      'gemini-flash-latest',
+      discovered,
+      'gemini-2.5-pro',
     ].filter((m, i, arr) => m && arr.indexOf(m) === i);
 
     let lastError = null;
@@ -206,7 +199,7 @@ You must respond ONLY with a raw JSON object in this exact structure:
             contents: [
               {
                 parts: [
-                  { inline_data: { mime_type: mimetype, data: base64Data } },
+                  { inlineData: { mimeType: mimetype, data: base64Data } },
                   { text: prompt },
                 ],
               },
@@ -222,7 +215,7 @@ You must respond ONLY with a raw JSON object in this exact structure:
         const errorPayload = !response.ok ? await response.json().catch(() => null) : null;
         const googleMsg = errorPayload?.error?.message || '';
 
-        if (response.status === 404 || response.status === 400 && googleMsg.includes('no longer available')) {
+        if (response.status === 404 || (response.status === 400 && googleMsg.includes('no longer available'))) {
           lastError = new Error(googleMsg || `Model ${model} is not available.`);
           lastError.code = VALIDATION_ERROR_CODES.MODEL_UNAVAILABLE;
           continue;

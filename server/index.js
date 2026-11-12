@@ -494,36 +494,6 @@ async function handleImageValidationRoute(req, res) {
 
 app.post('/api/ai/validate-image', auth, upload.single('image'), asyncRoute(handleImageValidationRoute));
 app.post('/api/ai/validate-photo', auth, upload.single('image'), asyncRoute(handleImageValidationRoute));
-app.get('/api/ai/models', auth, asyncRoute(async (req, res) => {
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.AI_API_KEY || '').trim().replace(/^['"]|['"]$/g, '');
-  if (!apiKey) return res.json({ error: 'No API key configured.' });
-  const listUrl = 'https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(apiKey);
-  const response = await fetch(listUrl, {
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-  });
-  const data = await response.json();
-
-  // Test direct generateContent on gemini-2.5-flash
-  const genUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(apiKey);
-  const genRes = await fetch(genUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
-      contents: [{
-      parts: [
-        { inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' } },
-        { text: 'What is this image?' }
-      ]
-    }]
-    })
-  });
-  const genText = await genRes.text();
-  let genJson;
-  try { genJson = JSON.parse(genText); } catch { genJson = genText; }
-
-  return res.json({ status: response.status, listStatus: response.status, genStatus: genRes.status, genResult: genJson });
-}));
-
 app.get('/api/reports', auth, asyncRoute(async (req, res) => {
   const reports = await repository.listReports(req.user, req.query.type);
   const visibleReports = reports.map((report) => {
