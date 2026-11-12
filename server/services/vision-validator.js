@@ -31,63 +31,6 @@ function resolveApiKey(overrideKey) {
   return typeof raw === 'string' ? raw.trim().replace(/^["']|["']$/g, '') : '';
 }
 
-let cachedDiscoveredModel = null;
-let lastModelDiscoveryTime = 0;
-
-/**
- * Dynamically queries Google AI Studio models endpoint to pick the active vision model for this API key.
- */
-async function getActiveGeminiModel(apiKey) {
-  const now = Date.now();
-  if (cachedDiscoveredModel && now - lastModelDiscoveryTime < 1000 * 60 * 15) {
-    return cachedDiscoveredModel;
-  }
-
-  try {
-    const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(listUrl, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      signal: AbortSignal.timeout(8000),
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      const contentModels = (data.models || [])
-        .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-        .map((m) => m.name.replace(/^models\//, ''));
-
-      const priority = [
-        process.env.GEMINI_MODEL,
-        'gemini-2.5-flash',
-        'gemini-flash-latest',
-        'gemini-2.5-pro',
-      ].filter(Boolean);
-
-      for (const pref of priority) {
-        if (contentModels.includes(pref)) {
-          cachedDiscoveredModel = pref;
-          lastModelDiscoveryTime = now;
-          return pref;
-        }
-      }
-
-      if (contentModels.length > 0) {
-        cachedDiscoveredModel = contentModels[0];
-        lastModelDiscoveryTime = now;
-        return contentModels[0];
-      }
-    }
-  } catch (err) {
-    console.warn('Google Model discovery probe error:', err.message);
-  }
-
-  return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-}
-
 /**
  * Validates an image against a user-selected category using AI vision analysis.
  *
@@ -174,14 +117,12 @@ You must respond ONLY with a raw JSON object in this exact structure:
   "reason": "Brief explanation of your visual assessment"
 }`;
 
-    const discovered = await getActiveGeminiModel(apiKey);
+    // Active vision models supported by Google AI Studio
     const modelsToTry = [
       process.env.GEMINI_MODEL,
       'gemini-2.5-flash',
       'gemini-flash-latest',
-      discovered,
-      'gemini-2.5-pro',
-    ].filter((m, i, arr) => m && arr.indexOf(m) === i);
+    ].filter(Boolean);
 
     let lastError = null;
     let candidateText = '';
@@ -206,7 +147,7 @@ You must respond ONLY with a raw JSON object in this exact structure:
             ],
             generationConfig: {
               temperature: 0.1,
-              response_mime_type: 'application/json',
+              responseMimeType: 'application/json',
             },
           }),
           signal: AbortSignal.timeout(15000),
@@ -240,7 +181,11 @@ You must respond ONLY with a raw JSON object in this exact structure:
         }
 
         const data = await response.json();
-        candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parts = data.candidates?.[0]?.content?.parts || [];
+        // Extract final response text, filtering out reasoning/thinking parts
+        const answerPart = parts.find((p) => p.text && !p.thought) || parts[parts.length - 1];
+        candidateText = answerPart?.text || '';
+
         if (candidateText) {
           lastError = null;
           break;
