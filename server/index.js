@@ -509,7 +509,12 @@ app.get('/api/ai/models', auth, asyncRoute(async (req, res) => {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: 'Hello' }] }]
+      contents: [{
+      parts: [
+        { inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' } },
+        { text: 'What is this image?' }
+      ]
+    }]
     })
   });
   const genText = await genRes.text();
