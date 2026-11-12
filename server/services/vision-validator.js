@@ -31,6 +31,75 @@ function resolveApiKey(overrideKey) {
   return typeof raw === 'string' ? raw.trim().replace(/^["']|["']$/g, '') : '';
 }
 
+let cachedDiscoveredModel = null;
+let lastModelDiscoveryTime = 0;
+
+/**
+ * Dynamically queries Google AI Studio models endpoint to pick the active vision model for this API key.
+ */
+async function getActiveGeminiModel(apiKey) {
+  const now = Date.now();
+  if (cachedDiscoveredModel && now - lastModelDiscoveryTime < 1000 * 60 * 15) {
+    return cachedDiscoveredModel;
+  }
+
+  try {
+    const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(listUrl, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const contentModels = (data.models || [])
+        .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map((m) => m.name.replace(/^models\//, ''));
+
+      const priority = [
+        process.env.GEMINI_MODEL,
+        'gemini-2.5-flash',
+        'gemini-2.0-flash',
+        'gemini-2.0-flash-exp',
+        'gemini-1.5-flash',
+        'gemini-1.5-flash-latest',
+        'gemini-1.5-flash-001',
+        'gemini-1.5-flash-002',
+        'gemini-1.5-flash-8b',
+        'gemini-1.5-pro',
+        'gemini-1.5-pro-latest',
+      ].filter(Boolean);
+
+      for (const pref of priority) {
+        if (contentModels.includes(pref)) {
+          cachedDiscoveredModel = pref;
+          lastModelDiscoveryTime = now;
+          return pref;
+        }
+      }
+
+      if (contentModels.length > 0) {
+        cachedDiscoveredModel = contentModels[0];
+        lastModelDiscoveryTime = now;
+        return contentModels[0];
+      }
+    } else {
+      const errJson = await res.json().catch(() => null);
+      if (errJson?.error?.message) {
+        console.warn('Google Models API message:', errJson.error.message);
+      }
+    }
+  } catch (err) {
+    console.warn('Google Model discovery probe error:', err.message);
+  }
+
+  return process.env.GEMINI_MODEL || 'gemini-1.5-flash';
+}
+
 /**
  * Validates an image against a user-selected category using AI vision analysis.
  *
@@ -91,7 +160,7 @@ export async function validateImageWithAI({
     };
   }
 
-  // 4. Invoke Google Gemini Multimodal Vision API with model fallback cascade
+  // 4. Invoke Google Gemini Multimodal Vision API
   try {
     const base64Data = Buffer.isBuffer(buffer) ? buffer.toString('base64') : Buffer.from(buffer).toString('base64');
     const knownItems = (CATEGORY_ITEMS[selectedCategory] || []).join(', ');
@@ -117,13 +186,15 @@ You must respond ONLY with a raw JSON object in this exact structure:
   "reason": "Brief explanation of your visual assessment"
 }`;
 
-    // Modern vision models cascade (supports gemini-2.5-flash, gemini-2.0-flash, gemini-1.5-flash)
+    const discovered = await getActiveGeminiModel(apiKey);
     const modelsToTry = [
+      discovered,
       process.env.GEMINI_MODEL,
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
       'gemini-1.5-flash',
-    ].filter(Boolean);
+      'gemini-1.5-flash-latest',
+      'gemini-2.0-flash',
+      'gemini-2.5-flash',
+    ].filter((m, i, arr) => m && arr.indexOf(m) === i);
 
     let lastError = null;
     let candidateText = '';
@@ -154,27 +225,29 @@ You must respond ONLY with a raw JSON object in this exact structure:
           signal: AbortSignal.timeout(15000),
         });
 
+        const errorPayload = !response.ok ? await response.json().catch(() => null) : null;
+        const googleMsg = errorPayload?.error?.message || '';
+
         if (response.status === 404) {
-          // Model deprecated or not found, try next model in cascade
-          lastError = new Error(`Model ${model} is not available.`);
+          lastError = new Error(googleMsg || `Model ${model} is not available.`);
           lastError.code = VALIDATION_ERROR_CODES.MODEL_UNAVAILABLE;
           continue;
         }
 
         if (response.status === 401 || response.status === 403) {
-          const authError = new Error('AI vision authentication failed. Invalid API key or permission denied.');
+          const authError = new Error(googleMsg || 'AI vision authentication failed. Invalid API key or permission denied.');
           authError.code = VALIDATION_ERROR_CODES.AUTH_FAILED;
           throw authError;
         }
 
         if (response.status === 429) {
-          const rateError = new Error('AI vision rate limit exceeded or quota exhausted.');
+          const rateError = new Error(googleMsg || 'AI vision rate limit exceeded or quota exhausted.');
           rateError.code = VALIDATION_ERROR_CODES.RATE_LIMITED;
           throw rateError;
         }
 
         if (!response.ok) {
-          const providerErr = new Error(`Vision API returned HTTP ${response.status}`);
+          const providerErr = new Error(googleMsg || `Vision API returned HTTP ${response.status}`);
           providerErr.code = VALIDATION_ERROR_CODES.PROVIDER_ERROR;
           throw providerErr;
         }
