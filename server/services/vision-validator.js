@@ -62,16 +62,10 @@ async function getActiveGeminiModel(apiKey) {
 
       const priority = [
         process.env.GEMINI_MODEL,
+        'gemini-3.8-flash',
         'gemini-2.5-flash',
         'gemini-2.0-flash',
-        'gemini-2.0-flash-exp',
         'gemini-1.5-flash',
-        'gemini-1.5-flash-latest',
-        'gemini-1.5-flash-001',
-        'gemini-1.5-flash-002',
-        'gemini-1.5-flash-8b',
-        'gemini-1.5-pro',
-        'gemini-1.5-pro-latest',
       ].filter(Boolean);
 
       for (const pref of priority) {
@@ -97,7 +91,7 @@ async function getActiveGeminiModel(apiKey) {
     console.warn('Google Model discovery probe error:', err.message);
   }
 
-  return process.env.GEMINI_MODEL || 'gemini-1.5-flash';
+  return process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 }
 
 /**
@@ -188,12 +182,12 @@ You must respond ONLY with a raw JSON object in this exact structure:
 
     const discovered = await getActiveGeminiModel(apiKey);
     const modelsToTry = [
+      'gemini-3.8-flash',
       discovered,
       process.env.GEMINI_MODEL,
-      'gemini-1.5-flash',
-      'gemini-1.5-flash-latest',
-      'gemini-2.0-flash',
       'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-1.5-flash',
     ].filter((m, i, arr) => m && arr.indexOf(m) === i);
 
     let lastError = null;
@@ -228,7 +222,7 @@ You must respond ONLY with a raw JSON object in this exact structure:
         const errorPayload = !response.ok ? await response.json().catch(() => null) : null;
         const googleMsg = errorPayload?.error?.message || '';
 
-        if (response.status === 404) {
+        if (response.status === 404 || response.status === 400 && googleMsg.includes('no longer available')) {
           lastError = new Error(googleMsg || `Model ${model} is not available.`);
           lastError.code = VALIDATION_ERROR_CODES.MODEL_UNAVAILABLE;
           continue;
