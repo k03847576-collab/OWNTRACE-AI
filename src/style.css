@@ -5580,3 +5580,55 @@ html, body, #root, .app {
   border-radius: 8px !important;
   box-shadow: 0 10px 30px -6px rgba(0, 0, 0, 0.6) !important;
 }
+
+/* ==========================================================================
+   PHOTO CATEGORY VALIDATION STYLES
+   ========================================================================== */
+.upload-thumb-card.is-invalid {
+  border-color: #ef4444 !important;
+  background: #fef2f2 !important;
+}
+
+.upload-thumb-card.is-valid {
+  border-color: #10b981 !important;
+}
+
+.upload-thumb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 6px;
+  border-radius: 4px;
+  width: fit-content;
+  margin-top: 2px;
+}
+
+.upload-thumb-badge.checking {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.upload-thumb-badge.valid {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.upload-thumb-badge.invalid {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.photo-invalid-banner {
+  background: #fee2e2;
+  border: 1px solid #fca5a5;
+  color: #991b1b;
+  padding: 10px 14px;
+  border-radius: var(--ot-radius-sm);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}

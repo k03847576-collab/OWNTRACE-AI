@@ -20,6 +20,7 @@ import { findVerifiedUserFromToken, signUserToken } from './services/auth-tokens
 import { buildMatches } from './services/matcher.js';
 import { OWNERSHIP_REVIEW_STATUSES } from '../shared/ownership-verification.js';
 import { getAppDateString, getAppMinLostDateString } from '../shared/item-categories.js';
+import { validatePhotoCategory } from './services/vision-validator.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -462,6 +463,30 @@ const validateAssetImage = (req, res, next) => {
   return next();
 };
 
+app.post('/api/ai/validate-photo', auth, upload.single('image'), asyncRoute(async (req, res) => {
+  const category = req.body.category || 'Other';
+  const item = req.body.item || '';
+  let labels = [];
+  try {
+    if (req.body.labels) {
+      labels = typeof req.body.labels === 'string' ? JSON.parse(req.body.labels) : req.body.labels;
+    }
+  } catch {}
+
+  let buffer = null;
+  let mimetype = null;
+  if (req.file) {
+    try {
+      buffer = fs.readFileSync(req.file.path);
+      mimetype = req.file.mimetype;
+      fs.unlinkSync(req.file.path);
+    } catch {}
+  }
+
+  const result = await validatePhotoCategory({ buffer, mimetype, category, item, labels });
+  return res.json(result);
+}));
+
 app.get('/api/reports', auth, asyncRoute(async (req, res) => {
   const reports = await repository.listReports(req.user, req.query.type);
   const visibleReports = reports.map((report) => {
@@ -479,9 +504,58 @@ app.post('/api/reports', auth, upload.array('images', 5), validateImageContent, 
     removeTemporaryUploads(req.files);
     return res.status(400).json({ error: dateError });
   }
-  const images = (req.files || []).map((file) => `/uploads/${file.filename}`);
+
+  // Validate uploaded photos against selected category
+  const validFiles = [];
+  const rejectedFiles = [];
+  let categoryErrorMsg = '';
+
+  let clientMeta = [];
+  try {
+    if (req.body.imageMeta) {
+      clientMeta = JSON.parse(req.body.imageMeta);
+    }
+  } catch {}
+
+  for (let i = 0; i < (req.files || []).length; i++) {
+    const file = req.files[i];
+    const meta = clientMeta[i] || {};
+    const labels = meta.labels || (req.body.imageLabels ? JSON.parse(req.body.imageLabels) : []);
+
+    let check = { valid: true };
+    if (meta.valid === false) {
+      check = { valid: false, message: meta.message || `Uploaded photo is not valid as category ${parsed.data.category}.` };
+    } else {
+      check = await validatePhotoCategory({
+        buffer: fs.readFileSync(file.path),
+        mimetype: file.mimetype,
+        category: parsed.data.category,
+        item: parsed.data.item,
+        labels,
+      });
+    }
+
+    if (!check.valid) {
+      rejectedFiles.push(file);
+      categoryErrorMsg = check.message || `Uploaded photo is not valid as category ${parsed.data.category}.`;
+    } else {
+      validFiles.push(file);
+    }
+  }
+
+  // Discard rejected files so they are not kept on ephemeral disk or considered
+  if (rejectedFiles.length > 0) {
+    removeTemporaryUploads(rejectedFiles);
+  }
+
+  // If user provided files, but ALL files were rejected as invalid for the category
+  if ((req.files || []).length > 0 && validFiles.length === 0) {
+    return res.status(400).json({ error: categoryErrorMsg || 'Uploaded photo is not valid as category.' });
+  }
+
+  const images = validFiles.map((file) => `/uploads/${file.filename}`);
   if (persistence.mode === 'mongodb' && repository.saveUpload) {
-    for (const file of req.files || []) {
+    for (const file of validFiles) {
       try {
         await repository.saveUpload(file.filename, {
           data: fs.readFileSync(file.path),

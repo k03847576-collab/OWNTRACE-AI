@@ -91,6 +91,7 @@ function GoogleIcon({ size = 18 }) {
 }
 
 import { CATEGORY_ITEMS, COMMON_COLORS, getAppDateString, getAppMinLostDateString } from '../shared/item-categories.js';
+import { analyzeImageCategory } from './services/image-classifier.js';
 export { CATEGORY_ITEMS, COMMON_COLORS, getAppDateString, getAppMinLostDateString };
 
 function PageIntro({eyebrow,title,sub,action}){return <div className="page-intro"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1>{sub&&<p>{sub}</p>}</div>{action}</div>};function Notice({text}){return <div className="notice"><TriangleAlert size={17}/>{text}</div>}
@@ -276,7 +277,53 @@ function ResetPasswordPage() {
 
 function Reports(){const [data,setData]=useState([]),[filter,setFilter]=useState('all');useEffect(()=>{api('/reports').then(x=>setData(x.reports)).catch(()=>{})},[]);const rows=data.filter(r=>filter==='all'||r.type===filter);return <><PageIntro eyebrow="YOUR ACTIVITY" title="My reports" sub="Keep an eye on everything you have reported." action={<div className="split-actions"><Link className="button button-light" to="/report/found"><ArrowDownRight size={16}/> Found</Link><Link className="button button-dark" to="/report/lost"><Plus size={16}/> Lost item</Link></div>}/><div className="filterbar"><div className="filter-tabs">{['all','lost','found'].map(x=><button onClick={()=>setFilter(x)} className={filter===x?'selected':''} key={x}>{x==='all'?'All reports':x==='lost'?'Lost':'Found'}{x==='all'?` · ${data.length}`:''}</button>)}</div><button className="filter-sort"><Search size={15}/> Search reports</button></div><div className="panel reports-panel">{rows.length?rows.map(r=><ReportRow key={r.id} report={r}/>):<Empty icon={Inbox} title="No reports here yet" text="When you report a lost or found item, it will appear here." action={<Link className="button button-dark" to="/report/lost">Create a report</Link>}/>}</div></>}
 
-function UploadThumbnail({file,onRemove}){const [url,setUrl]=useState('');useEffect(()=>{const objectUrl=URL.createObjectURL(file);setUrl(objectUrl);return()=>URL.revokeObjectURL(objectUrl)},[file]);return <div className="upload-thumb-card">{url?<img src={url} alt={file.name} className="upload-thumb-img"/>:<div className="upload-thumb-img"/>}<span className="upload-thumb-meta" title={file.name}>{file.name}</span><span className="upload-thumb-size">{(file.size/1024).toFixed(0)} KB</span><button type="button" className="upload-thumb-remove" title="Remove photo" aria-label={`Remove photo ${file.name}`} onClick={e=>{e.stopPropagation();onRemove()}}><X size={13}/></button></div>}
+function UploadThumbnail({ file, item, onRemove }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+
+  const isInvalid = item?.status === 'invalid';
+  const isChecking = item?.status === 'checking';
+  const isValid = item?.status === 'valid';
+
+  return (
+    <div className={`upload-thumb-card ${isInvalid ? 'is-invalid' : ''} ${isValid ? 'is-valid' : ''}`}>
+      {url ? <img src={url} alt={file.name} className="upload-thumb-img" /> : <div className="upload-thumb-img" />}
+      <span className="upload-thumb-meta" title={file.name}>{file.name}</span>
+      <span className="upload-thumb-size">{(file.size / 1024).toFixed(0)} KB</span>
+      {isChecking && (
+        <span className="upload-thumb-badge checking">
+          <LoaderCircle size={10} className="spin" /> Checking...
+        </span>
+      )}
+      {isValid && (
+        <span className="upload-thumb-badge valid">
+          <Check size={10} /> Valid photo
+        </span>
+      )}
+      {isInvalid && (
+        <span className="upload-thumb-badge invalid" title={item?.message || 'Uploaded photo is not valid as category'}>
+          <TriangleAlert size={10} /> Not valid as category
+        </span>
+      )}
+      <button
+        type="button"
+        className="upload-thumb-remove"
+        title="Remove photo"
+        aria-label={`Remove photo ${file.name}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onRemove();
+        }}
+      >
+        <X size={13} />
+      </button>
+    </div>
+  );
+}
 
 function ReportForm() {
   const { type } = useLocation().pathname.split('/').slice(-1)[0] === 'lost' ? { type: 'lost' } : { type: 'found' };
@@ -293,7 +340,7 @@ function ReportForm() {
   const [location, setLocation] = useState('');
   const [date, setDate] = useState(todayStr);
   const [custody, setCustody] = useState('With finder');
-  const [files, setFiles] = useState([]);
+  const [fileItems, setFileItems] = useState([]);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef(null);
   const [error, setError] = useState('');
@@ -307,6 +354,31 @@ function ReportForm() {
     if (!options.includes(selectedItem)) {
       setSelectedItem(options[0]);
       setCustomItem('');
+    }
+
+    if (fileItems.length > 0) {
+      setFileItems((prev) => prev.map((it) => ({ ...it, status: 'checking', message: '' })));
+      fileItems.forEach((it) => {
+        analyzeImageCategory(it.file, newCategory).then((res) => {
+          setFileItems((prev) =>
+            prev.map((p) =>
+              p.id === it.id
+                ? {
+                    ...p,
+                    status: res.valid ? 'valid' : 'invalid',
+                    detected: res.detected || '',
+                    detectedCategory: res.detectedCategory || '',
+                    message: res.message || (res.valid ? 'Matches category' : `Uploaded photo is not valid as category ${newCategory}.`),
+                    labels: res.labels || [],
+                  }
+                : p
+            )
+          );
+          if (!res.valid) {
+            setError('Uploaded photo is not valid as category.');
+          }
+        });
+      });
     }
   };
 
@@ -325,7 +397,40 @@ function ReportForm() {
       valid.push(f);
     }
     if (err) setError(err);
-    setFiles((prev) => [...prev, ...valid].slice(0, 5));
+
+    const newItems = valid.map((file) => ({
+      file,
+      id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
+      status: 'checking',
+      message: '',
+      detected: '',
+      detectedCategory: '',
+      labels: [],
+    }));
+
+    setFileItems((prev) => [...prev, ...newItems].slice(0, 5));
+
+    newItems.forEach((it) => {
+      analyzeImageCategory(it.file, category).then((res) => {
+        setFileItems((prev) =>
+          prev.map((p) =>
+            p.id === it.id
+              ? {
+                  ...p,
+                  status: res.valid ? 'valid' : 'invalid',
+                  detected: res.detected || '',
+                  detectedCategory: res.detectedCategory || '',
+                  message: res.message || (res.valid ? 'Matches category' : `Uploaded photo is not valid as category ${category}.`),
+                  labels: res.labels || [],
+                }
+              : p
+          )
+        );
+        if (!res.valid) {
+          setError('Uploaded photo is not valid as category.');
+        }
+      });
+    });
   };
 
   const submit = async (e) => {
@@ -362,6 +467,20 @@ function ReportForm() {
 
     const finalColor = (selectedColor === 'Other' ? customColor.trim() : selectedColor).trim();
 
+    // Filter out invalid photos: "that photo will not be considered"
+    const invalidItems = fileItems.filter((it) => it.status === 'invalid');
+    const validItems = fileItems.filter((it) => it.status !== 'invalid');
+
+    if (fileItems.length > 0 && validItems.length === 0) {
+      setError('Uploaded photo is not valid as category.');
+      setBusy(false);
+      return;
+    }
+
+    if (invalidItems.length > 0) {
+      setError('Uploaded photo is not valid as category. Mismatched photo(s) will not be considered.');
+    }
+
     const body = new FormData();
     body.append('type', type);
     body.append('category', category);
@@ -371,7 +490,8 @@ function ReportForm() {
     body.append('location', location.trim());
     body.append('description', description.trim());
     if (!lost) body.append('custody', custody);
-    files.forEach((f) => body.append('images', f));
+    validItems.forEach((it) => body.append('images', it.file));
+    body.append('imageMeta', JSON.stringify(validItems.map((it) => ({ valid: true, labels: it.labels }))));
 
     try {
       const x = await api('/reports', { method: 'POST', body });
@@ -554,15 +674,22 @@ function ReportForm() {
                 }}
               />
             </div>
-            {files.length > 0 && (
+            {fileItems.length > 0 && (
               <div className="upload-thumbnails">
-                {files.map((f, idx) => (
+                {fileItems.map((item, idx) => (
                   <UploadThumbnail
-                    key={`${f.name}-${idx}`}
-                    file={f}
-                    onRemove={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
+                    key={item.id || `${item.file.name}-${idx}`}
+                    file={item.file}
+                    item={item}
+                    onRemove={() => setFileItems((prev) => prev.filter((_, i) => i !== idx))}
                   />
                 ))}
+              </div>
+            )}
+            {fileItems.some((item) => item.status === 'invalid') && (
+              <div className="photo-invalid-banner">
+                <TriangleAlert size={16} />
+                <span>Uploaded photo is not valid as category. Mismatched photo(s) will not be considered.</span>
               </div>
             )}
           </div>
