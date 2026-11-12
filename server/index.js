@@ -21,6 +21,12 @@ import { buildMatches } from './services/matcher.js';
 import { OWNERSHIP_REVIEW_STATUSES } from '../shared/ownership-verification.js';
 import { getAppDateString, getAppMinLostDateString } from '../shared/item-categories.js';
 import { validateImageWithAI, validatePhotoCategory, VALIDATION_MESSAGES } from './services/vision-validator.js';
+import {
+  validateLocationWithGeocoding,
+  searchLocationSuggestions,
+  LOCATION_VALIDATION_MESSAGES,
+  LOCATION_ERROR_CODES,
+} from './services/location-validator.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -494,6 +500,15 @@ async function handleImageValidationRoute(req, res) {
 
 app.post('/api/ai/validate-image', auth, upload.single('image'), asyncRoute(handleImageValidationRoute));
 app.post('/api/ai/validate-photo', auth, upload.single('image'), asyncRoute(handleImageValidationRoute));
+app.post('/api/location/validate', auth, rateLimit({ windowMs: 60000, max: 40 }), asyncRoute(async (req, res) => {
+  const result = await validateLocationWithGeocoding(req.body?.location);
+  const status = result.status === 'ERROR' ? 503 : (result.valid ? 200 : 400);
+  return res.status(status).json(result);
+}));
+app.get('/api/location/search', auth, rateLimit({ windowMs: 60000, max: 40 }), asyncRoute(async (req, res) => {
+  const suggestions = await searchLocationSuggestions(req.query?.q);
+  return res.json({ suggestions });
+}));
 app.get('/api/reports', auth, asyncRoute(async (req, res) => {
   const reports = await repository.listReports(req.user, req.query.type);
   const visibleReports = reports.map((report) => {
@@ -510,6 +525,23 @@ app.post('/api/reports', auth, upload.array('images', 5), validateImageContent, 
   if (dateError) {
     removeTemporaryUploads(req.files);
     return res.status(400).json({ error: dateError });
+  }
+
+  // Server-side Geocoding & Hierarchical Location Validation
+  const locationValidation = await validateLocationWithGeocoding(parsed.data.location);
+  if (locationValidation.status === 'ERROR') {
+    removeTemporaryUploads(req.files);
+    return res.status(503).json({
+      error: locationValidation.message || LOCATION_VALIDATION_MESSAGES.SERVICE_UNAVAILABLE,
+      locationValidation,
+    });
+  }
+  if (!locationValidation.valid) {
+    removeTemporaryUploads(req.files);
+    return res.status(400).json({
+      error: locationValidation.message || LOCATION_VALIDATION_MESSAGES.INVALID,
+      locationValidation,
+    });
   }
 
   // Server-side AI Vision Validation on uploaded images
@@ -611,6 +643,15 @@ app.patch('/api/reports/:id', auth, role('user'), asyncRoute(async (req, res) =>
     if (!existing) return res.status(404).json({ error: 'Report not found.' });
     const dateError = validateReportDate(existing.type, parsed.data.date);
     if (dateError) return res.status(400).json({ error: dateError });
+  }
+  if (parsed.data.location) {
+    const locVal = await validateLocationWithGeocoding(parsed.data.location);
+    if (locVal.status === 'ERROR') {
+      return res.status(503).json({ error: locVal.message || LOCATION_VALIDATION_MESSAGES.SERVICE_UNAVAILABLE });
+    }
+    if (!locVal.valid) {
+      return res.status(400).json({ error: locVal.message || LOCATION_VALIDATION_MESSAGES.INVALID, locationValidation: locVal });
+    }
   }
   const result = await repository.updateOwnReport(req.user, req.params.id, parsed.data);
   if (result.kind === 'not_found') return res.status(404).json({ error: 'Report not found.' });

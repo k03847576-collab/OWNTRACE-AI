@@ -318,6 +318,98 @@ function ReportForm() {
   const [customColor, setCustomColor] = useState('');
   const [description, setDescription] = useState('');
   const [location, setLocation] = useState('');
+  const [locState, setLocState] = useState({
+    status: 'IDLE', // 'IDLE' | 'VERIFYING' | 'VALID' | 'INVALID' | 'UNCERTAIN' | 'ERROR'
+    message: '',
+    resolvedPlace: '',
+  });
+  const [suggestions, setSuggestions] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const locDebounceRef = useRef(null);
+
+  const handleLocationChange = (val) => {
+    setLocation(val);
+    setError('');
+    if (locDebounceRef.current) clearTimeout(locDebounceRef.current);
+
+    const trimmed = val.trim();
+    if (!trimmed) {
+      setLocState({ status: 'IDLE', message: '', resolvedPlace: '' });
+      setSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+
+    if (trimmed.length < 2) {
+      setLocState({ status: 'IDLE', message: '', resolvedPlace: '' });
+      setSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+
+    setLocState({ status: 'VERIFYING', message: 'Verifying location...', resolvedPlace: '' });
+
+    locDebounceRef.current = setTimeout(async () => {
+      try {
+        const res = await api('/location/validate', {
+          method: 'POST',
+          body: JSON.stringify({ location: trimmed }),
+        });
+        setLocState({
+          status: 'VALID',
+          message: 'Location verified.',
+          resolvedPlace: res.resolvedPlace || '',
+        });
+      } catch (err) {
+        if (err.locationValidation) {
+          setLocState({
+            status: err.locationValidation.status || 'INVALID',
+            message: err.locationValidation.message || err.message,
+            resolvedPlace: '',
+          });
+        } else if (err.status === 503) {
+          setLocState({
+            status: 'ERROR',
+            message: err.message || 'Location verification service is temporarily unavailable. Please try again.',
+            resolvedPlace: '',
+          });
+        } else {
+          setLocState({
+            status: 'INVALID',
+            message: err.message || "Please enter a valid location. We couldn't identify this place.",
+            resolvedPlace: '',
+          });
+        }
+      }
+
+      if (trimmed.length >= 3) {
+        try {
+          const suggRes = await api(`/location/search?q=${encodeURIComponent(trimmed)}`);
+          if (suggRes.suggestions && suggRes.suggestions.length > 0) {
+            setSuggestions(suggRes.suggestions);
+            setShowSuggestions(true);
+          } else {
+            setSuggestions([]);
+            setShowSuggestions(false);
+          }
+        } catch {
+          setSuggestions([]);
+        }
+      }
+    }, 550);
+  };
+
+  const handleSelectSuggestion = (suggestion) => {
+    const chosenName = suggestion.displayName || suggestion.name;
+    setLocation(chosenName);
+    setSuggestions([]);
+    setShowSuggestions(false);
+    setLocState({
+      status: 'VALID',
+      message: 'Location verified.',
+      resolvedPlace: suggestion.displayName || '',
+    });
+  };
   const [date, setDate] = useState(todayStr);
   const [custody, setCustody] = useState('With finder');
   const [fileItems, setFileItems] = useState([]);
@@ -396,6 +488,26 @@ function ReportForm() {
       return;
     }
 
+    const trimmedLoc = location.trim();
+    if (!trimmedLoc) {
+      setError('Location is required.');
+      setLocState({
+        status: 'INVALID',
+        message: 'Location is required.',
+        resolvedPlace: '',
+      });
+      return;
+    }
+
+    if (locState.status === 'VERIFYING') {
+      return;
+    }
+
+    if (locState.status === 'INVALID') {
+      setError(locState.message || "Please enter a valid location. We couldn't identify this place.");
+      return;
+    }
+
     const finalColor = (selectedColor === 'Other' ? customColor.trim() : selectedColor).trim();
 
     setBusy(true);
@@ -411,7 +523,7 @@ function ReportForm() {
     body.append('item', finalItem);
     body.append('color', finalColor);
     body.append('date', date);
-    body.append('location', location.trim());
+    body.append('location', trimmedLoc);
     body.append('description', description.trim());
     if (!lost) body.append('custody', custody);
     photosToSubmit.forEach((it) => body.append('images', it.file));
@@ -424,9 +536,16 @@ function ReportForm() {
       // STATE 3: Successfully validated and report submitted atomically!
       setDone(x.report);
     } catch (submitError) {
+      if (submitError.locationValidation) {
+        setLocState({
+          status: submitError.locationValidation.status || 'INVALID',
+          message: submitError.locationValidation.message || submitError.message,
+          resolvedPlace: '',
+        });
+      }
       if (submitError.validation) {
         setValidationResult(submitError.validation);
-      } else if (submitError.status === 503) {
+      } else if (submitError.status === 503 && !submitError.locationValidation) {
         setValidationResult({
           status: 'ERROR',
           message: submitError.message || 'Validation service error: AI vision verification is unavailable. Please try again later.',
@@ -559,14 +678,76 @@ function ReportForm() {
                 </small>
               </label>
             </div>
-            <label>
+            <label className="location-field-label">
               Where {lost ? 'did you last see it?' : 'did you find it?'} *
-              <input
-                required
-                placeholder="Building, room, or nearby landmark"
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-              />
+              <div className="location-input-wrapper">
+                <input
+                  required
+                  placeholder="Enter college, building, street or area..."
+                  value={location}
+                  onChange={(e) => handleLocationChange(e.target.value)}
+                  onFocus={() => {
+                    if (suggestions.length > 0) setShowSuggestions(true);
+                  }}
+                  onBlur={() => {
+                    setTimeout(() => setShowSuggestions(false), 250);
+                  }}
+                />
+                {showSuggestions && suggestions.length > 0 && (
+                  <div className="location-suggestions-dropdown" role="listbox">
+                    {suggestions.map((s, idx) => (
+                      <div
+                        key={idx}
+                        className="location-suggestion-item"
+                        onMouseDown={() => handleSelectSuggestion(s)}
+                      >
+                        <MapPin size={14} style={{ color: 'var(--ot-brand-blue-600, #2563eb)', flexShrink: 0 }} />
+                        <div className="location-suggestion-text">
+                          <span className="location-suggestion-main">{s.name}</span>
+                          {s.displayName && s.displayName !== s.name && (
+                            <span className="location-suggestion-sub">{s.displayName}</span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {locState.status === 'VERIFYING' && (
+                <div className="location-feedback verifying" role="status">
+                  <LoaderCircle size={14} className="spin" />
+                  <span>Verifying location...</span>
+                </div>
+              )}
+              {locState.status === 'VALID' && (
+                <div className="location-feedback valid" role="status">
+                  <CheckCircle2 size={14} className="ai-icon-valid" />
+                  <span>
+                    Location verified.
+                    {locState.resolvedPlace && (
+                      <span className="location-resolved-hint"> ({locState.resolvedPlace.split(',').slice(0, 2).join(',')})</span>
+                    )}
+                  </span>
+                </div>
+              )}
+              {locState.status === 'INVALID' && (
+                <div className="location-feedback invalid" role="alert">
+                  <TriangleAlert size={14} />
+                  <span>{locState.message || "Please enter a valid location. We couldn't identify this place."}</span>
+                </div>
+              )}
+              {locState.status === 'UNCERTAIN' && (
+                <div className="location-feedback uncertain" role="alert">
+                  <TriangleAlert size={14} />
+                  <span>{locState.message || "Please enter a more specific location."}</span>
+                </div>
+              )}
+              {locState.status === 'ERROR' && (
+                <div className="location-feedback error" role="alert">
+                  <TriangleAlert size={14} />
+                  <span>{locState.message}</span>
+                </div>
+              )}
             </label>
             <label>
               What else should we know? *
@@ -769,7 +950,7 @@ function ReportForm() {
               </div>
             )}
           </div>
-          <button className="button button-dark form-submit" disabled={busy || validating}>
+          <button className="button button-dark form-submit" disabled={busy || validating || locState.status === 'VERIFYING'}>
             {busy || validating ? <LoaderCircle className="spin" size={17}/> : null}Submit report <ArrowRight size={16}/>
           </button>
           <span className="form-footnote"><LockKeyhole size={13}/> You can update or withdraw your report later.</span>

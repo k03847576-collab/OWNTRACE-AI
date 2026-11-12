@@ -5745,3 +5745,104 @@ html, body, #root, .app {
   align-items: center !important;
   gap: 6px !important;
 }
+
+/* Location Validation & Suggestions UI */
+.location-field-label {
+  position: relative;
+  display: block;
+}
+.location-input-wrapper {
+  position: relative;
+  width: 100%;
+}
+.location-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin-top: 6px;
+  padding: 7px 12px;
+  border-radius: var(--ot-radius-sm, 6px);
+  animation: fadeIn 0.2s ease-in-out;
+  line-height: 1.4;
+}
+.location-feedback.verifying {
+  color: #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+  border: 1px solid rgba(37, 99, 235, 0.15);
+}
+.location-feedback.valid {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.09);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+}
+.location-feedback.invalid {
+  color: #dc2626;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+}
+.location-feedback.uncertain {
+  color: #d97706;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.2);
+}
+.location-feedback.error {
+  color: #b91c1c;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+}
+.location-resolved-hint {
+  font-size: 11px;
+  opacity: 0.85;
+  font-style: italic;
+  margin-left: 4px;
+}
+.location-suggestions-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: #ffffff;
+  border: 1px solid var(--ot-neutral-200, #e2e8f0);
+  border-radius: 8px;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+  z-index: 60;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.location-suggestion-item {
+  padding: 9px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ot-neutral-800, #1e293b);
+  border-bottom: 1px solid var(--ot-neutral-100, #f1f5f9);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.location-suggestion-item:last-child {
+  border-bottom: none;
+}
+.location-suggestion-item:hover {
+  background: var(--ot-neutral-50, #f8fafc);
+  color: var(--ot-brand-blue-600, #2563eb);
+}
+.location-suggestion-text {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.location-suggestion-main {
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.location-suggestion-sub {
+  font-size: 11px;
+  color: var(--ot-neutral-500, #64748b);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
