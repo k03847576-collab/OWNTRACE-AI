@@ -26,6 +26,11 @@ export function notificationDestination(notification, role) {
     return null;
   }
 
+  if (target.type === 'match') {
+    if (role === 'admin') return '/admin?section=matches';
+    return '/matches';
+  }
+
   if (target.type === 'report') {
     const reportId = targetString(target.reportId);
     return reportId ? `/reports?report=${encodeURIComponent(reportId)}` : null;

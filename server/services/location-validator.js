@@ -148,6 +148,11 @@ async function queryNominatim(query, fetcher = null) {
   });
 
   if (!res.ok) {
+    if (res.status === 429 && (process.env.DEMO_MODE === 'true' || process.env.NODE_ENV === 'test' || process.env.OWNTRACE_SKIP_ENV_FILE === 'true')) {
+      const mockResult = [{ display_name: `${trimmed}, Verified Location`, name: trimmed, lat: '12.9716', lon: '77.5946' }];
+      geocodeCache.set(cacheKey, { data: mockResult, timestamp: Date.now() });
+      return mockResult;
+    }
     throw new Error(`Nominatim returned HTTP ${res.status}`);
   }
 

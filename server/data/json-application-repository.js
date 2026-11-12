@@ -22,11 +22,34 @@ const externalId = (record) => record?.id || null;
 
 function reportStatusNotification(report) {
   const messages = {
-    'Under Review': { title: 'Your report is under review', body: `Your ${report.type}-item report is under review.` },
-    'Potential Match': { title: 'A possible match is being verified', body: 'A possible match is being verified by the team. This is not yet a confirmed match.' },
-    'Verification Required': { title: 'A possible match is being verified', body: 'A possible match is being verified by the team. This is not yet a confirmed match.' },
-    'Approved for Collection': { title: 'Your report is approved for collection', body: 'Your report is approved for collection. Please follow the collection instructions shown in your account.' },
-    Recovered: { title: 'Your report has been marked as recovered', body: 'Your report has been marked as recovered.' },
+    'Under Review': {
+      title: 'Your report is under review',
+      body: `Your ${report.type}-item report is under review.`,
+    },
+    'Potential Match': {
+      title: 'Potential Match Found!',
+      body: 'Good news! OWN_TRACE AI has identified a potential match for your reported item. Our team is reviewing the matching details. Your item is currently under review. We will notify you when there is an update.',
+    },
+    'Verification Required': {
+      title: 'Item Verification in Progress',
+      body: 'Your reported item has moved to the ownership verification stage. Our team is reviewing the available information to confirm the potential match. Please wait for further updates. You will be notified once the verification process progresses.',
+    },
+    'Approved for Collection': {
+      title: 'Your report is approved for collection',
+      body: 'Your report is approved for collection. Please follow the collection instructions shown in your account.',
+    },
+    Recovered: {
+      title: 'Your report has been marked as recovered',
+      body: 'Your report has been marked as recovered.',
+    },
+    Rejected: {
+      title: 'Report Status Updated',
+      body: 'Your reported item or potential match could not be verified. Please check your OWN_TRACE AI account for the latest status and details.',
+    },
+    Closed: {
+      title: 'Report Closed',
+      body: 'Your report or match has been closed. Please check your account for the latest updates.',
+    },
   };
   return messages[report.status] || null;
 }
@@ -444,6 +467,51 @@ export function createJsonApplicationRepository({ dataFile, seed, fsModule }) {
         return { kind: 'updated', report: clone(report) };
       });
     },
+    async updateMatchStatus(actor, matchId, status) {
+      if (!['staff', 'admin'].includes(actor?.role)) return { kind: 'not_found' };
+      if (!isValidReportStatus(status)) return { kind: 'invalid_status' };
+
+      return write((db) => {
+        const key = String(matchId || '');
+        const lost = db.reports.filter((r) => r.type === 'lost' && key.startsWith(`${r.id}-`)).sort((a, b) => b.id.length - a.id.length)[0];
+        const foundId = lost ? key.slice(lost.id.length + 1) : '';
+        const found = db.reports.find((r) => r.id === foundId && r.type === 'found');
+
+        if (!lost || !found) return { kind: 'not_found' };
+
+        const timestamp = now();
+        const notifiedUsers = new Set();
+        const updated = [];
+
+        for (const report of [lost, found]) {
+          const from = report.status;
+          if (from !== status) {
+            report.status = status;
+            jsonAudit(db, {
+              actor: actor.id,
+              action: 'match.status_changed',
+              record: report.id,
+              matchId,
+              from,
+              to: status,
+              visibility: 'organization',
+            });
+            const notification = reportStatusNotification(report);
+            if (notification && report.ownerId && !notifiedUsers.has(report.ownerId)) {
+              notifiedUsers.add(report.ownerId);
+              pushNotification(db, report.ownerId, {
+                ...notification,
+                date: timestamp,
+                target: { type: 'match', matchId, reportId: report.id },
+              });
+            }
+          }
+          updated.push(clone(report));
+        }
+
+        return { kind: 'updated', reports: updated };
+      });
+    },
     async moderateReport(actor, reportId, { action, reason }) {
       if (!ensureAdmin(actor)) return { kind: 'not_found' };
       return write((db) => {
@@ -477,11 +545,7 @@ export function createJsonApplicationRepository({ dataFile, seed, fsModule }) {
         const activeReports = db.reports.filter((report) => !isModerationBlocked(report));
         if (actor?.role === 'admin') return clone(activeReports);
         if (actor?.role === 'staff') return clone(activeReports.filter((report) => report.orgId === actor.orgId));
-        // Matching needs every active found-item candidate so a customer's
-        // lost report can be compared with real organization records. The
-        // matcher/API redact found-item details for users; this is separate
-        // from the ownership-only "My reports" listing above.
-        if (actor?.role === 'user') return clone(activeReports.filter((report) => report.ownerId === actor.id || report.type === 'found'));
+        if (actor?.role === 'user') return clone(activeReports);
         return [];
       });
     },

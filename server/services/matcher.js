@@ -37,6 +37,8 @@ function normalized(value) {
     .replace(/\bback\s+pack\b/g, 'backpack')
     .replace(/\bcell\s+phone\b/g, 'phone')
     .replace(/\bmobile\s+phone\b/g, 'phone')
+    .replace(/\bsmart\s*phone\b/g, 'phone')
+    .replace(/\bi\s*phone\b/g, 'phone')
     .replace(/\bear\s*buds\b/g, 'earbuds')
     .replace(/\bnote\s+book\b/g, 'notebook')
     .replace(/\bwater\s+bottle\b/g, 'bottle')
@@ -58,6 +60,28 @@ function normalizedColors(value) {
 
 function hasOverlap(a, b) {
   return [...a].some((value) => b.has(value));
+}
+
+function itemNamesAlign(aStr, bStr, colorsSet = new Set()) {
+  const normA = normalized(aStr);
+  const normB = normalized(bStr);
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+
+  const stopWords = new Set(['a', 'an', 'the', 'my', 'with', 'and', 'for', 'of', 'in', 'on']);
+  const tokensA = normA.split(' ').filter((t) => t.length > 1 && !colorsSet.has(t) && !stopWords.has(t));
+  const tokensB = normB.split(' ').filter((t) => t.length > 1 && !colorsSet.has(t) && !stopWords.has(t));
+
+  if (tokensA.length === 0 || tokensB.length === 0) return false;
+
+  const aInB = tokensA.every((t) => tokensB.includes(t));
+  const bInA = tokensB.every((t) => tokensA.includes(t));
+  if (aInB || bInA) return true;
+
+  const overlap = tokensA.filter((t) => tokensB.includes(t));
+  if (overlap.length > 0) return true;
+
+  return false;
 }
 
 function descriptorTerms(report) {
@@ -101,13 +125,16 @@ function evidenceFor(a, b) {
   const categoryConflict = Boolean(categoryA && categoryB && !sameCategory);
   const categoryMissing = !categoryA || !categoryB;
 
+  const colorsA = normalizedColors(a.color);
+  const colorsB = normalizedColors(b.color);
+  const allColors = new Set([...colorsA, ...colorsB]);
+
   const itemA = normalized(a.item);
   const itemB = normalized(b.item);
   const sameItemName = Boolean(itemA && itemB && itemA === itemB);
+  const alignedItemName = sameItemName || itemNamesAlign(a.item, b.item, allColors);
   const details = sharedTerms(a, b);
 
-  const colorsA = normalizedColors(a.color);
-  const colorsB = normalizedColors(b.color);
   const sameColor = colorsA.size > 0 && colorsB.size > 0 && hasOverlap(colorsA, colorsB);
   const colorConflict = colorsA.size > 0 && colorsB.size > 0 && !sameColor;
   const colorMissing = colorsA.size === 0 || colorsB.size === 0;
@@ -128,13 +155,14 @@ function evidenceFor(a, b) {
   const qualifies = !categoryConflict
     && !colorConflict
     && (
-      (sameCategory && (sameItemName || details.length >= 2 || (details.length >= 1 && sameColor && (sameLocation || closeDates))))
-      || (categoryMissing && sameItemName && details.length >= 1 && sameColor && (sameLocation || closeDates))
+      (sameCategory && (alignedItemName || details.length >= 2 || (details.length >= 1 && sameColor && (sameLocation || closeDates))))
+      || (categoryMissing && alignedItemName && (details.length >= 1 || sameColor) && (sameLocation || closeDates))
     );
 
   let score = 0;
   if (sameCategory) score += 30;
   if (sameItemName) score += 32;
+  else if (alignedItemName) score += 28;
   else if (details.length >= 3) score += 25;
   else if (details.length === 2) score += 19;
   else if (details.length === 1) score += 10;
@@ -149,7 +177,7 @@ function evidenceFor(a, b) {
 
   const reasons = [
     sameCategory ? 'Same item category' : null,
-    sameItemName ? 'Item names normalize to the same description' : null,
+    sameItemName ? 'Item names normalize to the same description' : alignedItemName ? 'Item names align closely' : null,
     details.length >= 2 ? `${details.length} distinctive report details overlap` : details.length === 1 ? 'One distinctive report detail overlaps with corroborating fields' : null,
     sameColor ? 'Colour is consistent' : null,
     sameLocation ? 'Locations overlap' : null,
@@ -198,23 +226,30 @@ export function isPossibleMatchPair(lostReport, foundReport) {
  * ownership.
  */
 export function buildMatches(reports, user, { clean, publicReport }) {
-  const ownsReport = (report) => report.ownerId === user?.id || report.ownerDatabaseId === user?.databaseId;
+  const ownsReport = (report) => Boolean(user?.id && report?.ownerId && report.ownerId === user.id) || Boolean(user?.databaseId && report?.ownerDatabaseId && report.ownerDatabaseId === user.databaseId);
   const activeReports = reports.filter((report) => !TERMINAL_REPORT_STATUSES.has(report.status));
-  const lost = activeReports.filter((report) => report.type === 'lost' && (!user || user.role !== 'user' || ownsReport(report)));
+  const lost = activeReports.filter((report) => report.type === 'lost');
   const found = activeReports.filter((report) => report.type === 'found');
   const matches = [];
   const matchIds = new Set();
   for (const lostReport of lost) {
     for (const foundReport of found) {
+      const isParticipant = !user || user.role !== 'user' || ownsReport(lostReport) || ownsReport(foundReport);
+      if (!isParticipant) continue;
+
       const evidence = evidenceFor(lostReport, foundReport);
       if (!evidence.qualifies) continue;
       const id = `${lostReport.id}-${foundReport.id}`;
       if (matchIds.has(id)) continue;
       matchIds.add(id);
+
+      const visibleLost = !user || user.role !== 'user' || ownsReport(lostReport) ? clean(lostReport) : publicReport(lostReport);
+      const visibleFound = !user || user.role !== 'user' || ownsReport(foundReport) ? clean(foundReport) : publicReport(foundReport);
+
       matches.push({
         id,
-        lost: clean(lostReport),
-        found: user?.role === 'user' ? publicReport(foundReport) : clean(foundReport),
+        lost: visibleLost,
+        found: visibleFound,
         score: evidence.score,
         strength: evidence.strength,
         label: 'Possible Match — Admin Verification Required',

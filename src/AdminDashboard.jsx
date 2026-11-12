@@ -210,6 +210,20 @@ export default function AdminDashboard() {
     }
   };
 
+  const updateMatchStatus = async (match, status) => {
+    try {
+      await adminApi(`/admin/matches/${match.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      setNotice(`Match status updated to ${status}.`);
+      await refresh();
+    } catch (requestError) {
+      setError(requestError.message);
+      if (requestError.status === 409) await refresh();
+    }
+  };
+
   return (
     <div className="admin-shell">
       <header className="admin-header">
@@ -248,7 +262,7 @@ export default function AdminDashboard() {
             {active === 'organizations' && <OrganizationManagement data={data} onCreate={createOrganization} onUpdate={updateOrganization}/>}
             {active === 'reports' && <><EnhancedReportManagement reports={data.reports} onStatusChange={updateReport} onModerate={moderateReport} focusedReportIds={focusedReportIds} onClearFocus={() => setFocusedReportIds(null)}/><CustomerContactShortcut reports={data.reports} onContact={openCustomerMessage}/></>}
             {active === 'assets' && <AssetManagement assets={data.assets || []} onArchive={archiveAsset}/>}
-            {active === 'matches' && <EnhancedMatchReview matches={matches} onOpenReports={openMatchReports}/>}
+            {active === 'matches' && <EnhancedMatchReview matches={matches} onOpenReports={openMatchReports} onStatusChange={updateMatchStatus}/>}
             {active === 'confirmations' && <><MatchConfirmationCenter matches={matches} verifications={verifications} onRequest={requestMatchConfirmation} onReview={reviewMatchConfirmation} onOpenReports={openMatchReports} onOpenClaim={openClaimReview}/><MatchConfirmationHistory verifications={verifications} focusedVerificationId={focusedVerificationId} onOpenReports={openMatchReports} onOpenClaim={openClaimReview}/></>}
             {active === 'messages' && <AdminMessageCenter reports={data.reports} initialReportId={messageReportId}/>}
             {active === 'claims' && <ClaimReview claims={data.claims} focusedClaimId={focusedClaimId} onRefresh={refresh} onClearFocus={() => setFocusedClaimId('')}/>}
@@ -392,10 +406,98 @@ function ReportModerationModal({ report, onClose, onSave }) {
   return <div className="modal-shade" role="presentation" onClick={() => !saving && onClose()}><form className="modal" onClick={(event) => event.stopPropagation()} onSubmit={submit}><button className="modal-close" type="button" onClick={onClose} disabled={saving} aria-label="Close moderation form"><X size={18}/></button><span className="modal-icon"><Flag/></span><span className="eyebrow">ADMIN MODERATION</span><h2>{flagged ? 'Clear additional review flag' : 'Mark report for additional review'}</h2><p>{flagged ? 'Clear the flag only after resolving the concern. The reason stays in the private administrator audit trail.' : 'This is reversible and preserves the report, its messages, and any existing claim history. New matching and claim requests are paused.'}</p>{flagged && report.moderation?.reason && <p className="admin-private-reason">Current private reason: {report.moderation.reason}</p>}{error && <div className="notice">{error}</div>}<label>Private review reason<textarea required minLength="8" maxLength="1000" rows="4" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Record the factual reason for this moderation action."/></label><button className="button button-dark full" disabled={saving}>{saving && <LoaderCircle className="spin" size={15}/>} {flagged ? 'Clear flag' : 'Mark for review'}</button></form></div>;
 }
 
-function EnhancedMatchReview({ matches, onOpenReports }) {
+function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
+  const [updating, setUpdating] = useState('');
   return <>
     <SectionHeading title="Possible Matches" description="Review both reports before requesting customer confirmation. A candidate is never proof of ownership or approval." count={matches.length}/>
-    <div className="admin-match-list">{matches.map((match) => <article className="panel admin-match admin-match-rich" key={match.id}><div className="admin-match-score">{match.strength}<small>rule-based lead</small></div><div className="admin-match-pair"><div><span className="eyebrow">LOST REPORT</span><ReportImage report={match.lost}/><b>{match.lost.item}</b><small>{match.lost.ref} · {match.lost.category} · {match.lost.location}</small></div><ArrowRight aria-hidden="true" size={18}/><div><span className="eyebrow">FOUND REPORT</span><ReportImage report={match.found}/><b>{match.found.item}</b><small>{match.found.ref} · {match.found.category} · {match.found.location}</small></div></div><div><p>{match.reasons.join(' · ') || 'Limited matching details'}</p>{match.cautions?.length > 0 && <p className="admin-match-cautions">Review notes: {match.cautions.join(' ')}</p>}<p className="admin-match-cautions">{match.limitations}</p><button className="button button-light button-small" type="button" onClick={() => onOpenReports(match)}><FileText size={15}/> Open both reports</button></div></article>)}{matches.length === 0 && <EmptyState title="No possible matches" text="Candidate pairs appear only when active lost and found reports have strong, explainable similarities."/>}</div>
+    <div className="admin-match-list">{matches.map((match) => {
+      const isUpdating = updating === match.id;
+      const currentStatus = match.status || match.lost.status;
+      return (
+        <article className="panel admin-match admin-match-rich" key={match.id}>
+          <div className="admin-match-score">
+            {match.strength}
+            {match.score ? <span style={{ fontSize: '13px', fontWeight: 'bold' }}>{match.score}% lead</span> : null}
+            <small>rule-based lead</small>
+          </div>
+          <div className="admin-match-pair">
+            <div>
+              <span className="eyebrow">{match.lost.ref ? `${match.lost.ref} · LOST` : 'LOST REPORT'}</span>
+              <ReportImage report={match.lost}/>
+              <b>{match.lost.item}</b>
+              <small>{match.lost.ref} · {match.lost.category} · {match.lost.location} · {match.lost.date}</small>
+              <span className={`status status-${match.lost.status?.toLowerCase().replaceAll(' ', '-')}`}>{match.lost.status}</span>
+            </div>
+            <ArrowRight aria-hidden="true" size={18}/>
+            <div>
+              <span className="eyebrow">{match.found.ref ? `${match.found.ref} · FOUND` : 'FOUND REPORT'}</span>
+              <ReportImage report={match.found}/>
+              <b>{match.found.item}</b>
+              <small>{match.found.ref} · {match.found.category} · {match.found.location} · {match.found.date}</small>
+              <span className={`status status-${match.found.status?.toLowerCase().replaceAll(' ', '-')}`}>{match.found.status}</span>
+            </div>
+          </div>
+          <div>
+            <p>{match.reasons.join(' · ') || 'Limited matching details'}</p>
+            {match.cautions?.length > 0 && <p className="admin-match-cautions">Review notes: {match.cautions.join(' ')}</p>}
+            <p className="admin-match-cautions">{match.limitations}</p>
+            <div className="split-actions" style={{ marginTop: '12px', flexWrap: 'wrap', gap: '8px' }}>
+              <button className="button button-light button-small" type="button" onClick={() => onOpenReports(match)}>
+                <FileText size={15}/> Open both reports
+              </button>
+              {onStatusChange && (
+                <>
+                  <button
+                    className="button button-dark button-small"
+                    type="button"
+                    disabled={isUpdating || currentStatus === 'Potential Match'}
+                    onClick={async () => {
+                      setUpdating(match.id);
+                      try { await onStatusChange(match, 'Potential Match'); } finally { setUpdating(''); }
+                    }}
+                  >
+                    Move to Potential Match
+                  </button>
+                  <button
+                    className="button button-dark button-small"
+                    type="button"
+                    disabled={isUpdating || currentStatus === 'Verification Required'}
+                    onClick={async () => {
+                      setUpdating(match.id);
+                      try { await onStatusChange(match, 'Verification Required'); } finally { setUpdating(''); }
+                    }}
+                  >
+                    Move to Verification Required
+                  </button>
+                  <button
+                    className="button button-light button-small"
+                    type="button"
+                    disabled={isUpdating || currentStatus === 'Rejected'}
+                    onClick={async () => {
+                      setUpdating(match.id);
+                      try { await onStatusChange(match, 'Rejected'); } finally { setUpdating(''); }
+                    }}
+                  >
+                    Reject Match
+                  </button>
+                  <button
+                    className="button button-light button-small"
+                    type="button"
+                    disabled={isUpdating || currentStatus === 'Closed'}
+                    onClick={async () => {
+                      setUpdating(match.id);
+                      try { await onStatusChange(match, 'Closed'); } finally { setUpdating(''); }
+                    }}
+                  >
+                    Close Match
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </article>
+      );
+    })}{matches.length === 0 && <EmptyState title="No possible matches" text="Candidate pairs appear only when active lost and found reports have strong, explainable similarities."/>}</div>
   </>;
 }
 

@@ -668,16 +668,20 @@ export function OperationalMatches() {
         <article key={match.id} className="panel operational-match-card">
           <header className="match-card-header">
             <span className="match-chip"><Sparkles size={14}/> {match.label}</span>
-            <strong className="match-strength" title="Rule-based lead strength">{match.strength || 'Possible lead'}</strong>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              {match.score ? <span className="match-id" style={{ fontWeight: 600 }}>{match.score}% MATCH</span> : null}
+              <strong className="match-strength" title="Rule-based lead strength">{match.strength || 'Possible lead'}</strong>
+            </div>
           </header>
 
           <div className="operational-pair">
             <div className="pair-side lost-side">
-              <span className="eyebrow">YOUR LOST REPORT</span>
-              <div className="pair-photo-wrap"><ReportImage report={match.lost}/></div>
+              <span className="eyebrow">{match.lost.ref ? `${match.lost.ref} · LOST REPORT` : 'LOST REPORT'}</span>
+              <div className="pair-photo-wrap"><ReportImage report={match.lost} allowImage={true}/></div>
               <b>{match.lost.item}</b>
               <p>{match.lost.category}{match.lost.color ? ` · ${match.lost.color}` : ''}</p>
-              <small><MapPin size={12}/> {match.lost.location}</small>
+              <small><MapPin size={12}/> {match.lost.location} · {shortDate(match.lost.date)}</small>
+              {match.lost.status && <span className={`status status-${match.lost.status.toLowerCase().replaceAll(' ', '-')}`} style={{ marginTop: '4px', display: 'inline-block' }}>{match.lost.status}</span>}
             </div>
 
             <div className="pair-connector">
@@ -686,11 +690,12 @@ export function OperationalMatches() {
             </div>
 
             <div className="pair-side found-side">
-              <span className="eyebrow">COMMUNITY FOUND ITEM</span>
-              <div className="pair-photo-wrap"><ReportImage report={match.found} allowImage={false}/></div>
+              <span className="eyebrow">{match.found.ref ? `${match.found.ref} · FOUND ITEM` : 'FOUND ITEM'}</span>
+              <div className="pair-photo-wrap"><ReportImage report={match.found} allowImage={true}/></div>
               <b>{match.found.item}</b>
               <p>{match.found.category}{match.found.color ? ` · ${match.found.color}` : ''}</p>
-              <small><MapPin size={12}/> {match.found.location}</small>
+              <small><MapPin size={12}/> {match.found.location} · {shortDate(match.found.date)}</small>
+              {match.found.status && <span className={`status status-${match.found.status.toLowerCase().replaceAll(' ', '-')}`} style={{ marginTop: '4px', display: 'inline-block' }}>{match.found.status}</span>}
             </div>
           </div>
 

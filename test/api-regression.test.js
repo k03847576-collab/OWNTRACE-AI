@@ -564,8 +564,8 @@ test('report status updates enforce the workflow graph without partial side effe
 
   const notifications = await request('/api/notifications', { token: staffToken });
   assert.equal(notifications.body.notifications.length, 1);
-  assert.equal(notifications.body.notifications[0].title, 'A possible match is being verified');
-  assert.match(notifications.body.notifications[0].body, /not yet a confirmed match/i);
+  assert.equal(notifications.body.notifications[0].title, 'Potential Match Found!');
+  assert.match(notifications.body.notifications[0].body, /potential match for your reported item/i);
   assert.deepEqual(notifications.body.notifications[0].target, { type: 'report', reportId: 'found-a' });
   const overview = await request('/api/organization/overview', { token: staffToken });
   assert.equal(overview.body.reports.find((report) => report.id === 'found-a').status, 'Potential Match');

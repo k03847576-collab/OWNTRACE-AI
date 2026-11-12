@@ -976,7 +976,31 @@ function ReportForm() {
 }
 
 function Matches(){const [matches,setMatches]=useState([]),[error,setError]=useState(''),[claim,setClaim]=useState(null),[note,setNote]=useState(''),[msg,setMsg]=useState('');const refresh=async()=>{const result=await api('/matches');setMatches(result.matches)};useEffect(()=>{refresh().catch(e=>setError(e.message))},[]);const submit=async m=>{setError('');try{await api(`/matches/${m.id}/claim`,{method:'POST',body:JSON.stringify({note})});setMsg('Your request is with an authorized reviewer. They will follow up with next steps.');setClaim(null);await refresh()}catch(e){setError(e.message);if(e.status===409){setClaim(null);await refresh().catch(refreshError=>setError(refreshError.message))}}};return <><PageIntro eyebrow="A POSSIBLE CONNECTION" title="Potential matches" sub="A useful lead, explained plainly. Similarity alone never proves ownership."/><div className="explain-banner"><span><Sparkles size={18}/></span><div><b>How to read these results</b><p>These are heuristic similarities from report text and item details. No image recognition or embeddings are active in this demo. Missing information is not a mismatch.</p></div><span className="demo-pill">DEMO MATCHER</span></div>{error&&<Notice text={error}/>}{msg&&<div className="success-inline"><CheckCircle2 size={18}/>{msg}</div>}<div className="match-results">{matches.length?matches.map(m=><article className="panel match-card" key={m.id}><div className="match-card-top"><div><span className="match-chip"><Sparkles size={13}/>{m.label}</span><span className="match-id">MATCH {m.id.slice(0,8).toUpperCase()}</span></div><div className="score"><strong>{m.strength || 'Possible lead'}</strong><span>rule-based lead</span></div></div><div className="compare"><CompareItem type="YOUR LOST REPORT" report={m.lost}/><div className="compare-link"><ArrowRightLeft size={17}/></div><CompareItem type="COMMUNITY FOUND ITEM" report={m.found}/></div><div className="match-reasons"><b>What may line up</b><div>{m.reasons.map(x=><span key={x}><Check size={13}/>{x}</span>)}</div><p><TriangleAlert size={13}/>{m.limitations}</p>{m.cautions?.length > 0 && <p><TriangleAlert size={13}/>Review notes: {m.cautions.join(' ')}</p>}</div><div className="match-card-bottom"><span><MapPin size={14}/>{m.found.location} <i/> {m.found.date}</span><button className="button button-dark button-small" onClick={()=>{setClaim(m);setNote('')}}>Request a review <ArrowRight size={15}/></button></div></article>):<div className="panel"><Empty icon={Sparkles} title="No possible matches yet" text="As new items are reported, we will compare descriptions and item details." action={<Link className="button button-light" to="/report/lost">Review your reports</Link>}/></div>}</div>{claim&&<div className="modal-shade" onClick={()=>setClaim(null)}><div className="modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setClaim(null)}><X size={18}/></button><span className="modal-icon"><ShieldCheck/></span><div className="eyebrow">HUMAN REVIEW</div><h2>Share a detail for the reviewer</h2><p>Keep distinctive identifiers private here. An authorized reviewer will assess your claim and coordinate next steps.</p><label>Private note<textarea rows="4" placeholder="Describe a private mark, original photo, or other evidence..." value={note} onChange={e=>setNote(e.target.value)}/></label><button className="button button-dark full" onClick={()=>submit(claim)}>Send for review <ArrowRight size={15}/></button></div></div>}</>}
-function CompareItem({type,report:r}){return <div className="compare-item"><span className="compare-label">{type}</span><div className={`compare-photo ${r.type}`}><ItemGlyph category={r.category}/></div><div className="compare-copy"><b>{r.item}</b><span>{r.category}{r.color?` · ${r.color}`:''}</span><p>{r.description}</p><span className="compare-loc"><MapPin size={13}/>{r.location}</span></div></div>}
+function CompareItem({type,report:r}){
+  const hasImage = r?.images?.length > 0;
+  const imageSrc = hasImage ? (r.images[0].startsWith('http') || r.images[0].startsWith('/') ? r.images[0] : `/${r.images[0]}`) : null;
+  return (
+    <div className="compare-item">
+      <span className="compare-label">{r?.ref ? `${r.ref} · ${type}` : type}</span>
+      <div className={`compare-photo ${r?.type || ''}`} style={{ overflow: 'hidden' }}>
+        {imageSrc ? (
+          <img src={imageSrc} alt={r.item || 'Item'} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        ) : (
+          <ItemGlyph category={r?.category}/>
+        )}
+      </div>
+      <div className="compare-copy">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <b>{r?.item}</b>
+          {r?.status && <span className={`status status-${r.status.toLowerCase().replaceAll(' ', '-')}`} style={{ fontSize: '10px', padding: '1px 6px' }}>{r.status}</span>}
+        </div>
+        <span>{r?.category}{r?.color ? ` · ${r.color}` : ''}</span>
+        <p>{r?.description}</p>
+        <span className="compare-loc"><MapPin size={13}/>{r?.location}{r?.date ? ` · ${r.date}` : ''}</span>
+      </div>
+    </div>
+  );
+}
 
 function Assets() {
   const [data, setData] = useState([]);

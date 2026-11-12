@@ -680,6 +680,24 @@ app.get('/api/matches', auth, asyncRoute(async (req, res) => {
   const reports = await repository.listMatchReports(req.user);
   return res.json({ matches: buildMatches(reports, req.user, { clean, publicReport }) });
 }));
+app.patch('/api/admin/matches/:id/status', auth, role('admin', 'staff'), asyncRoute(async (req, res) => {
+  const { status } = req.body || {};
+  if (!status) return res.status(400).json({ error: 'Status is required.' });
+  const result = await repository.updateMatchStatus(req.user, req.params.id, status);
+  if (result.kind === 'not_found') return res.status(404).json({ error: 'Match not found.' });
+  if (result.kind === 'invalid_status') return res.status(400).json({ error: 'Invalid status.' });
+  if (result.kind === 'invalid_transition') return res.status(409).json({ error: 'Cannot transition reports to requested status.' });
+  return res.json({ success: true, status, reports: (result.reports || []).map(clean) });
+}));
+app.patch('/api/matches/:id/status', auth, role('admin', 'staff'), asyncRoute(async (req, res) => {
+  const { status } = req.body || {};
+  if (!status) return res.status(400).json({ error: 'Status is required.' });
+  const result = await repository.updateMatchStatus(req.user, req.params.id, status);
+  if (result.kind === 'not_found') return res.status(404).json({ error: 'Match not found.' });
+  if (result.kind === 'invalid_status') return res.status(400).json({ error: 'Invalid status.' });
+  if (result.kind === 'invalid_transition') return res.status(409).json({ error: 'Cannot transition reports to requested status.' });
+  return res.json({ success: true, status, reports: (result.reports || []).map(clean) });
+}));
 app.post('/api/matches/:id/claim', auth, asyncRoute(async (req, res) => {
   const key = req.params.id;
   const reports = await repository.listMatchReports(req.user);
