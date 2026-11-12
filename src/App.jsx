@@ -368,7 +368,7 @@ function ReportForm() {
     setError('');
   };
 
-  const submit = async (e) => {
+  const submitReport = async (e, skipPhotos = false) => {
     if (e && e.preventDefault) e.preventDefault();
     setError('');
     setValidationResult(null);
@@ -399,7 +399,8 @@ function ReportForm() {
     const finalColor = (selectedColor === 'Other' ? customColor.trim() : selectedColor).trim();
 
     setBusy(true);
-    if (fileItems.length > 0) {
+    const photosToSubmit = skipPhotos ? [] : fileItems;
+    if (photosToSubmit.length > 0) {
       // STATE 2: AI Analysis in progress
       setValidating(true);
     }
@@ -413,10 +414,13 @@ function ReportForm() {
     body.append('location', location.trim());
     body.append('description', description.trim());
     if (!lost) body.append('custody', custody);
-    fileItems.forEach((it) => body.append('images', it.file));
+    photosToSubmit.forEach((it) => body.append('images', it.file));
 
     try {
       const x = await api('/reports', { method: 'POST', body });
+      if (skipPhotos) {
+        setFileItems([]);
+      }
       // STATE 3: Successfully validated and report submitted atomically!
       setDone(x.report);
     } catch (submitError) {
@@ -434,6 +438,8 @@ function ReportForm() {
       setValidating(false);
     }
   };
+
+  const submit = (e) => submitReport(e, false);
 
   if (done) return (
     <div className="success-view">
@@ -645,20 +651,17 @@ function ReportForm() {
                     type="button"
                     className="button button-dark btn-sm"
                     disabled={busy || validating}
-                    onClick={submit}
+                    onClick={(e) => submitReport(e, false)}
                   >
                     <RefreshCw size={14} /> Try again
                   </button>
                   <button
                     type="button"
                     className="button button-light btn-sm"
-                    onClick={() => {
-                      setFileItems([]);
-                      setValidationResult(null);
-                      setError('');
-                    }}
+                    disabled={busy || validating}
+                    onClick={(e) => submitReport(e, true)}
                   >
-                    Remove photo and submit
+                    Submit without photo
                   </button>
                 </div>
               </div>
@@ -718,7 +721,7 @@ function ReportForm() {
                 <div className="ai-validation-head">
                   <HelpCircle size={20} className="ai-icon-uncertain" />
                   <div>
-                    <strong>We couldn\'t clearly identify the uploaded item.</strong>
+                    <strong>We couldn't clearly identify the uploaded item.</strong>
                     <p>Please upload a clearer image so we can verify its category.</p>
                   </div>
                 </div>
