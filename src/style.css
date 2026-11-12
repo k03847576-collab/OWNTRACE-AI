@@ -5662,6 +5662,7 @@ html, body, #root, .app {
   gap: 12px;
   animation: fadeIn 0.2s ease;
 }
+.ai-validation-card.error,
 .ai-validation-card.invalid {
   background: #fef2f2;
   border: 1px solid #fecaca;

@@ -540,8 +540,10 @@ app.post('/api/reports', auth, upload.array('images', 5), validateImageContent, 
           error: validation.message || VALIDATION_MESSAGES.ERROR,
           validation: {
             status: 'ERROR',
+            code: validation.code || 'PROVIDER_ERROR',
             selectedCategory: parsed.data.category,
             message: validation.message || VALIDATION_MESSAGES.ERROR,
+            reason: validation.reason,
           },
         });
       }
@@ -576,7 +578,7 @@ app.post('/api/reports', auth, upload.array('images', 5), validateImageContent, 
 
   const images = (req.files || []).map((file) => `/uploads/${file.filename}`);
   if (persistence.mode === 'mongodb' && repository.saveUpload) {
-    for (const file of validFiles) {
+    for (const file of (req.files || [])) {
       try {
         await repository.saveUpload(file.filename, {
           data: fs.readFileSync(file.path),

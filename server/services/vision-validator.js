@@ -1,11 +1,35 @@
 import { CATEGORY_ITEMS, CATEGORY_VISUAL_KEYWORDS, detectCategoryFromLabels } from '../../shared/item-categories.js';
 
 export const VALIDATION_MESSAGES = {
-  VALID: 'AI verified your image matches the selected category.',
+  VALID: 'Image matches the selected category.',
   INVALID: 'Uploaded photo does not match the selected category. Please upload a valid photo of an item belonging to the selected category.',
   UNCERTAIN: "We couldn't clearly identify the uploaded item. Please upload a clearer image so we can verify its category.",
   ERROR: 'Validation service error: AI vision verification is unavailable. Please try again later.',
 };
+
+export const VALIDATION_ERROR_CODES = {
+  KEY_MISSING: 'KEY_MISSING',
+  AUTH_FAILED: 'AUTH_FAILED',
+  RATE_LIMITED: 'RATE_LIMITED',
+  MODEL_UNAVAILABLE: 'MODEL_UNAVAILABLE',
+  NETWORK_TIMEOUT: 'NETWORK_TIMEOUT',
+  PROVIDER_ERROR: 'PROVIDER_ERROR',
+  PAYLOAD_INVALID: 'PAYLOAD_INVALID',
+};
+
+/**
+ * Cleanly extracts configured API key from various supported environment variables.
+ */
+function resolveApiKey(overrideKey) {
+  const raw =
+    overrideKey ||
+    process.env.GEMINI_API_KEY ||
+    process.env.AI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.GOOGLE_GEMINI_API_KEY ||
+    '';
+  return typeof raw === 'string' ? raw.trim().replace(/^["']|["']$/g, '') : '';
+}
 
 /**
  * Validates an image against a user-selected category using AI vision analysis.
@@ -18,8 +42,8 @@ export const VALIDATION_MESSAGES = {
  * @param {string} [options.item=''] - User-entered item name hint
  * @param {string} [options.provider] - 'gemini' | 'mock'
  * @param {string} [options.apiKey] - Google Gemini API Key
- * @param {Object} [options.testScenario] - Optional test override for unit/integration testing
- * @returns {Promise<{ status: 'VALID'|'INVALID'|'UNCERTAIN'|'ERROR', valid: boolean, selectedCategory: string, detectedObject: string, confidence: number, message: string, reason?: string }>}
+ * @param {string} [options.testScenario] - Optional test override for unit/integration testing
+ * @returns {Promise<{ status: 'VALID'|'INVALID'|'UNCERTAIN'|'ERROR', valid: boolean, selectedCategory: string, detectedObject: string, confidence: number, message: string, code?: string, reason?: string }>}
  */
 export async function validateImageWithAI({
   buffer,
@@ -28,10 +52,11 @@ export async function validateImageWithAI({
   type = 'lost',
   item = '',
   provider = process.env.AI_PROVIDER || 'gemini',
-  apiKey = process.env.GEMINI_API_KEY || process.env.AI_API_KEY || null,
+  apiKey: rawApiKey = null,
   testScenario = null,
 }) {
   const selectedCategory = category || 'Other';
+  const apiKey = resolveApiKey(rawApiKey);
 
   // 1. Check for test scenario or mock mode (used for unit tests and local reproducible testing)
   if (testScenario || provider === 'mock' || (process.env.DEMO_MODE === 'true' && !apiKey)) {
@@ -43,28 +68,31 @@ export async function validateImageWithAI({
     return {
       status: 'ERROR',
       valid: false,
+      code: VALIDATION_ERROR_CODES.KEY_MISSING,
       selectedCategory,
       detectedObject: 'Unknown',
       confidence: 0,
       message: VALIDATION_MESSAGES.ERROR,
-      reason: 'AI vision provider API key is not configured.',
+      reason: 'AI vision provider API key is not configured. Please set GEMINI_API_KEY in the environment.',
     };
   }
 
-  // 3. Invoke Google Gemini Multimodal Vision API
-  try {
-    if (!buffer || !mimetype) {
-      return {
-        status: 'UNCERTAIN',
-        valid: false,
-        selectedCategory,
-        detectedObject: 'Unclear',
-        confidence: 0,
-        message: VALIDATION_MESSAGES.UNCERTAIN,
-        reason: 'Image buffer or mime type is missing.',
-      };
-    }
+  // 3. Validate image payload
+  if (!buffer || !mimetype) {
+    return {
+      status: 'UNCERTAIN',
+      valid: false,
+      code: VALIDATION_ERROR_CODES.PAYLOAD_INVALID,
+      selectedCategory,
+      detectedObject: 'Unclear',
+      confidence: 0,
+      message: VALIDATION_MESSAGES.UNCERTAIN,
+      reason: 'Image buffer or mime type is missing.',
+    };
+  }
 
+  // 4. Invoke Google Gemini Multimodal Vision API with model fallback cascade
+  try {
     const base64Data = Buffer.isBuffer(buffer) ? buffer.toString('base64') : Buffer.from(buffer).toString('base64');
     const knownItems = (CATEGORY_ITEMS[selectedCategory] || []).join(', ');
 
@@ -89,43 +117,120 @@ You must respond ONLY with a raw JSON object in this exact structure:
   "reason": "Brief explanation of your visual assessment"
 }`;
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { inline_data: { mime_type: mimetype, data: base64Data } },
-              { text: prompt },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.1,
-          response_mime_type: 'application/json',
-        },
-      }),
-      signal: AbortSignal.timeout(12000),
-    });
+    // Modern vision models cascade (supports gemini-2.5-flash, gemini-2.0-flash, gemini-1.5-flash)
+    const modelsToTry = [
+      process.env.GEMINI_MODEL,
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-1.5-flash',
+    ].filter(Boolean);
 
-    if (!response.ok) {
-      console.error(`Gemini Vision API returned HTTP ${response.status}`);
+    let lastError = null;
+    let candidateText = '';
+
+    for (const model of modelsToTry) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { inline_data: { mime_type: mimetype, data: base64Data } },
+                  { text: prompt },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.1,
+              response_mime_type: 'application/json',
+            },
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+
+        if (response.status === 404) {
+          // Model deprecated or not found, try next model in cascade
+          lastError = new Error(`Model ${model} is not available.`);
+          lastError.code = VALIDATION_ERROR_CODES.MODEL_UNAVAILABLE;
+          continue;
+        }
+
+        if (response.status === 401 || response.status === 403) {
+          const authError = new Error('AI vision authentication failed. Invalid API key or permission denied.');
+          authError.code = VALIDATION_ERROR_CODES.AUTH_FAILED;
+          throw authError;
+        }
+
+        if (response.status === 429) {
+          const rateError = new Error('AI vision rate limit exceeded or quota exhausted.');
+          rateError.code = VALIDATION_ERROR_CODES.RATE_LIMITED;
+          throw rateError;
+        }
+
+        if (!response.ok) {
+          const providerErr = new Error(`Vision API returned HTTP ${response.status}`);
+          providerErr.code = VALIDATION_ERROR_CODES.PROVIDER_ERROR;
+          throw providerErr;
+        }
+
+        const data = await response.json();
+        candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        if (candidateText) {
+          lastError = null;
+          break;
+        }
+      } catch (callErr) {
+        if (callErr.name === 'TimeoutError' || callErr.name === 'AbortError') {
+          const timeoutErr = new Error('AI vision request timed out.');
+          timeoutErr.code = VALIDATION_ERROR_CODES.NETWORK_TIMEOUT;
+          throw timeoutErr;
+        }
+        if (callErr.code === VALIDATION_ERROR_CODES.AUTH_FAILED || callErr.code === VALIDATION_ERROR_CODES.RATE_LIMITED) {
+          throw callErr;
+        }
+        lastError = callErr;
+      }
+    }
+
+    if (lastError || !candidateText) {
+      const errorCode = lastError?.code || VALIDATION_ERROR_CODES.PROVIDER_ERROR;
       return {
         status: 'ERROR',
         valid: false,
+        code: errorCode,
         selectedCategory,
         detectedObject: 'Unknown',
         confidence: 0,
         message: VALIDATION_MESSAGES.ERROR,
-        reason: `Vision API returned HTTP ${response.status}`,
+        reason: lastError?.message || 'AI vision provider failed to respond.',
       };
     }
 
-    const data = await response.json();
-    const candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const parsed = JSON.parse(candidateText);
+    let parsed;
+    try {
+      parsed = JSON.parse(candidateText);
+    } catch {
+      const jsonMatch = candidateText.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        parsed = JSON.parse(jsonMatch[0]);
+      } else {
+        return {
+          status: 'UNCERTAIN',
+          valid: false,
+          selectedCategory,
+          detectedObject: 'Unclear',
+          confidence: 0.3,
+          message: VALIDATION_MESSAGES.UNCERTAIN,
+          reason: 'AI vision response could not be parsed as structured JSON.',
+        };
+      }
+    }
 
     if (parsed.status === 'VALID') {
       return {
@@ -155,16 +260,16 @@ You must respond ONLY with a raw JSON object in this exact structure:
       status: 'UNCERTAIN',
       valid: false,
       selectedCategory,
-      detectedObject: 'Unclear',
+      detectedObject: parsed.detectedObject || 'Unclear',
       confidence: parsed.confidence || 0.3,
       message: VALIDATION_MESSAGES.UNCERTAIN,
       reason: parsed.reason || 'Image contents were not identifiable with confidence.',
     };
   } catch (error) {
-    console.error('Vision AI validation failure:', error.message);
     return {
       status: 'ERROR',
       valid: false,
+      code: error.code || VALIDATION_ERROR_CODES.PROVIDER_ERROR,
       selectedCategory,
       detectedObject: 'Unknown',
       confidence: 0,
@@ -182,6 +287,7 @@ function handleMockValidation({ category, type, item, testScenario, buffer }) {
     return {
       status: 'ERROR',
       valid: false,
+      code: VALIDATION_ERROR_CODES.PROVIDER_ERROR,
       selectedCategory: category,
       detectedObject: 'Unknown',
       confidence: 0,
