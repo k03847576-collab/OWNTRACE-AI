@@ -6,7 +6,7 @@ import NotificationCenter from './NotificationCenter.jsx';
 import { ImagePreviewDialog, OperationalDashboard, OperationalMatches, OperationalReports } from './OperationalWorkspace.jsx';
 import { getAllowedClaimTransitions, getAllowedReportTransitions } from '../shared/workflow-transitions.js';
 const API='/api';const initialDemo={name:'Alex Morgan',email:'demo@owntrace.local',role:'user',id:'demo-user'};
-async function api(path,options={}){const token=localStorage.getItem('ot-token');const headers={...(options.body instanceof FormData?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{}) ,...options.headers};const r=await fetch(API+path,{...options,headers});const data=await r.json().catch(()=>({}));if(!r.ok){const error=Error(data.error||'Something went wrong');error.status=r.status;throw error}return data}
+async function api(path,options={}){const token=localStorage.getItem('ot-token');const headers={...(options.body instanceof FormData?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{}) ,...options.headers};const r=await fetch(API+path,{...options,headers});const data=await r.json().catch(()=>({}));if(!r.ok){const error=Error(data.error||'Something went wrong');error.status=r.status;error.validation=data.validation;error.data=data;throw error}return data}
 function UnreadNotificationBadge(){const[count,setCount]=useState(0);useEffect(()=>{let active=true;const refresh=()=>api('/notifications').then(result=>{if(active)setCount((result.notifications||[]).filter(notification=>!notification.read).length)}).catch(()=>{});refresh();window.addEventListener('owntrace-notifications-updated',refresh);return()=>{active=false;window.removeEventListener('owntrace-notifications-updated',refresh)}},[]);return count>0?<span className="side-count" aria-label={`${count} unread notifications`}>{count}</span>:null}
 function ReportStatusSelect({status,onChange}){const transitions=getAllowedReportTransitions(status);return <select aria-label="Update report status" value={status} disabled={transitions.length===0} onChange={onChange}><option value={status} disabled>{status}</option>{transitions.map(next=><option key={next} value={next}>{next}</option>)}</select>}
 function ClaimStatusSelect({status,onChange}){const transitions=getAllowedClaimTransitions(status);return <select value={status} aria-label="Review ownership claim" disabled={transitions.length===0} onChange={onChange}><option value={status} disabled>{status}</option>{transitions.map(next=><option key={next} value={next}>{next}</option>)}</select>}
@@ -346,10 +346,13 @@ function ReportForm() {
   const [error, setError] = useState('');
   const [done, setDone] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [validating, setValidating] = useState(false);
+  const [validationResult, setValidationResult] = useState(null);
   const nav = useNavigate();
 
   const handleCategoryChange = (newCategory) => {
     setCategory(newCategory);
+    setValidationResult(null);
     const options = CATEGORY_ITEMS[newCategory] || ['Other'];
     if (!options.includes(selectedItem)) {
       setSelectedItem(options[0]);
@@ -368,14 +371,27 @@ function ReportForm() {
                     status: res.valid ? 'valid' : 'invalid',
                     detected: res.detected || '',
                     detectedCategory: res.detectedCategory || '',
-                    message: res.message || (res.valid ? 'Matches category' : `Uploaded photo is not valid as category ${newCategory}.`),
+                    message: res.message || (res.valid ? 'Matches category' : 'Uploaded photo does not match the selected category. Please upload a valid photo of an item belonging to the selected category.'),
                     labels: res.labels || [],
                   }
                 : p
             )
           );
           if (!res.valid) {
-            setError('Uploaded photo is not valid as category.');
+            setValidationResult({
+              status: 'INVALID',
+              selectedCategory: newCategory,
+              detectedObject: res.detected || 'Incompatible item',
+              message: 'Uploaded photo does not match the selected category. Please upload a valid photo of an item belonging to the selected category.',
+            });
+            setError('Uploaded photo does not match the selected category. Please upload a valid photo of an item belonging to the selected category.');
+          } else {
+            setValidationResult({
+              status: 'VALID',
+              selectedCategory: newCategory,
+              detectedObject: res.detected,
+            });
+            setError('');
           }
         });
       });
@@ -409,6 +425,7 @@ function ReportForm() {
     }));
 
     setFileItems((prev) => [...prev, ...newItems].slice(0, 5));
+    setValidationResult(null);
 
     newItems.forEach((it) => {
       analyzeImageCategory(it.file, category).then((res) => {
@@ -420,14 +437,27 @@ function ReportForm() {
                   status: res.valid ? 'valid' : 'invalid',
                   detected: res.detected || '',
                   detectedCategory: res.detectedCategory || '',
-                  message: res.message || (res.valid ? 'Matches category' : `Uploaded photo is not valid as category ${category}.`),
+                  message: res.message || (res.valid ? 'Matches category' : 'Uploaded photo does not match the selected category. Please upload a valid photo of an item belonging to the selected category.'),
                   labels: res.labels || [],
                 }
               : p
           )
         );
         if (!res.valid) {
-          setError('Uploaded photo is not valid as category.');
+          setValidationResult({
+            status: 'INVALID',
+            selectedCategory: category,
+            detectedObject: res.detected || 'Incompatible item',
+            message: 'Uploaded photo does not match the selected category. Please upload a valid photo of an item belonging to the selected category.',
+          });
+          setError('Uploaded photo does not match the selected category. Please upload a valid photo of an item belonging to the selected category.');
+        } else {
+          setValidationResult({
+            status: 'VALID',
+            selectedCategory: category,
+            detectedObject: res.detected,
+          });
+          setError('');
         }
       });
     });
@@ -435,25 +465,22 @@ function ReportForm() {
 
   const submit = async (e) => {
     e.preventDefault();
-    setBusy(true);
     setError('');
+    setValidationResult(null);
 
     // Dynamic date validation on frontend
     if (lost) {
       if (date > todayStr) {
         setError('Report date cannot be in the future.');
-        setBusy(false);
         return;
       }
       if (date < minLostStr) {
         setError('For lost items, please select a date from the previous 7 days up to today.');
-        setBusy(false);
         return;
       }
     } else {
       if (date > todayStr) {
         setError('Report date cannot be in the future.');
-        setBusy(false);
         return;
       }
     }
@@ -461,24 +488,28 @@ function ReportForm() {
     const finalItem = (selectedItem === 'Other' ? customItem.trim() : selectedItem).trim();
     if (!finalItem || finalItem.length < 2) {
       setError('Please provide a specific item name (at least 2 characters).');
-      setBusy(false);
       return;
     }
 
     const finalColor = (selectedColor === 'Other' ? customColor.trim() : selectedColor).trim();
 
-    // Filter out invalid photos: "that photo will not be considered"
+    // Check if any attached photos are currently invalid or uncertain
     const invalidItems = fileItems.filter((it) => it.status === 'invalid');
-    const validItems = fileItems.filter((it) => it.status !== 'invalid');
-
-    if (fileItems.length > 0 && validItems.length === 0) {
-      setError('Uploaded photo is not valid as category.');
-      setBusy(false);
+    if (invalidItems.length > 0) {
+      const firstInvalid = invalidItems[0];
+      setValidationResult({
+        status: 'INVALID',
+        selectedCategory: category,
+        detectedObject: firstInvalid.detected || 'Incompatible item',
+        message: 'Uploaded photo does not match the selected category. Please upload a valid photo of an item belonging to the selected category.',
+      });
+      setError('Uploaded photo does not match the selected category. Please upload a valid photo of an item belonging to the selected category.');
       return;
     }
 
-    if (invalidItems.length > 0) {
-      setError('Uploaded photo is not valid as category. Mismatched photo(s) will not be considered.');
+    setBusy(true);
+    if (fileItems.length > 0) {
+      setValidating(true);
     }
 
     const body = new FormData();
@@ -490,16 +521,19 @@ function ReportForm() {
     body.append('location', location.trim());
     body.append('description', description.trim());
     if (!lost) body.append('custody', custody);
-    validItems.forEach((it) => body.append('images', it.file));
-    body.append('imageMeta', JSON.stringify(validItems.map((it) => ({ valid: true, labels: it.labels }))));
+    fileItems.forEach((it) => body.append('images', it.file));
 
     try {
       const x = await api('/reports', { method: 'POST', body });
       setDone(x.report);
     } catch (submitError) {
+      if (submitError.validation) {
+        setValidationResult(submitError.validation);
+      }
       setError(submitError.message);
     } finally {
       setBusy(false);
+      setValidating(false);
     }
   };
 
@@ -674,6 +708,101 @@ function ReportForm() {
                 }}
               />
             </div>
+            {validating && (
+              <div className="ai-validating-card">
+                <LoaderCircle className="spin" size={20} />
+                <div>
+                  <strong>AI is verifying your uploaded image...</strong>
+                  <p>Analyzing visual contents and comparing with category <b>{category}</b></p>
+                </div>
+              </div>
+            )}
+
+            {validationResult && validationResult.status === 'INVALID' && (
+              <div className="ai-validation-card invalid">
+                <div className="ai-validation-head">
+                  <TriangleAlert size={20} className="ai-icon-invalid" />
+                  <div>
+                    <strong>Uploaded photo does not match the selected category.</strong>
+                    <p>Please upload a valid photo of an item belonging to the selected category.</p>
+                  </div>
+                </div>
+                <div className="ai-validation-meta">
+                  <div className="ai-meta-item">
+                    <span>Selected Category:</span>
+                    <b className="ai-tag-category">{validationResult.selectedCategory || category}</b>
+                  </div>
+                  {validationResult.detectedObject && (
+                    <div className="ai-meta-item">
+                      <span>Detected Object:</span>
+                      <b className="ai-tag-detected">{validationResult.detectedObject}</b>
+                    </div>
+                  )}
+                </div>
+                <div className="ai-validation-actions">
+                  <button
+                    type="button"
+                    className="button button-light btn-sm"
+                    onClick={() => {
+                      setFileItems([]);
+                      setValidationResult(null);
+                      setError('');
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    <Upload size={14} /> Upload another photo
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-light btn-sm"
+                    onClick={() => {
+                      setFileItems([]);
+                      setValidationResult(null);
+                      setError('');
+                    }}
+                  >
+                    Remove photo
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {validationResult && validationResult.status === 'UNCERTAIN' && (
+              <div className="ai-validation-card uncertain">
+                <div className="ai-validation-head">
+                  <HelpCircle size={20} className="ai-icon-uncertain" />
+                  <div>
+                    <strong>We couldn't clearly identify the uploaded item.</strong>
+                    <p>Please upload a clearer image so we can verify its category.</p>
+                  </div>
+                </div>
+                <div className="ai-validation-actions">
+                  <button
+                    type="button"
+                    className="button button-light btn-sm"
+                    onClick={() => {
+                      setFileItems([]);
+                      setValidationResult(null);
+                      setError('');
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    <Upload size={14} /> Upload clearer photo
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {validationResult && validationResult.status === 'VALID' && (
+              <div className="ai-validation-card valid">
+                <CheckCircle2 size={18} className="ai-icon-valid" />
+                <div>
+                  <strong>AI Verified: Matches category {category}</strong>
+                  {validationResult.detectedObject && <small> ({validationResult.detectedObject})</small>}
+                </div>
+              </div>
+            )}
+
             {fileItems.length > 0 && (
               <div className="upload-thumbnails">
                 {fileItems.map((item, idx) => (
@@ -681,20 +810,18 @@ function ReportForm() {
                     key={item.id || `${item.file.name}-${idx}`}
                     file={item.file}
                     item={item}
-                    onRemove={() => setFileItems((prev) => prev.filter((_, i) => i !== idx))}
+                    onRemove={() => {
+                      setFileItems((prev) => prev.filter((_, i) => i !== idx));
+                      setValidationResult(null);
+                      setError('');
+                    }}
                   />
                 ))}
               </div>
             )}
-            {fileItems.some((item) => item.status === 'invalid') && (
-              <div className="photo-invalid-banner">
-                <TriangleAlert size={16} />
-                <span>Uploaded photo is not valid as category. Mismatched photo(s) will not be considered.</span>
-              </div>
-            )}
           </div>
-          <button className="button button-dark form-submit" disabled={busy}>
-            {busy ? <LoaderCircle className="spin" size={17}/> : null}Submit report <ArrowRight size={16}/>
+          <button className="button button-dark form-submit" disabled={busy || validating}>
+            {busy || validating ? <LoaderCircle className="spin" size={17}/> : null}Submit report <ArrowRight size={16}/>
           </button>
           <span className="form-footnote"><LockKeyhole size={13}/> You can update or withdraw your report later.</span>
         </form>

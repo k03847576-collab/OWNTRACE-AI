@@ -20,7 +20,7 @@ import { findVerifiedUserFromToken, signUserToken } from './services/auth-tokens
 import { buildMatches } from './services/matcher.js';
 import { OWNERSHIP_REVIEW_STATUSES } from '../shared/ownership-verification.js';
 import { getAppDateString, getAppMinLostDateString } from '../shared/item-categories.js';
-import { validatePhotoCategory } from './services/vision-validator.js';
+import { validateImageWithAI, validatePhotoCategory, VALIDATION_MESSAGES } from './services/vision-validator.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -463,15 +463,11 @@ const validateAssetImage = (req, res, next) => {
   return next();
 };
 
-app.post('/api/ai/validate-photo', auth, upload.single('image'), asyncRoute(async (req, res) => {
+async function handleImageValidationRoute(req, res) {
   const category = req.body.category || 'Other';
   const item = req.body.item || '';
-  let labels = [];
-  try {
-    if (req.body.labels) {
-      labels = typeof req.body.labels === 'string' ? JSON.parse(req.body.labels) : req.body.labels;
-    }
-  } catch {}
+  const type = req.body.type || 'lost';
+  const testScenario = req.body.testScenario || null;
 
   let buffer = null;
   let mimetype = null;
@@ -483,9 +479,21 @@ app.post('/api/ai/validate-photo', auth, upload.single('image'), asyncRoute(asyn
     } catch {}
   }
 
-  const result = await validatePhotoCategory({ buffer, mimetype, category, item, labels });
-  return res.json(result);
-}));
+  const result = await validateImageWithAI({
+    buffer,
+    mimetype,
+    category,
+    type,
+    item,
+    testScenario,
+  });
+
+  const statusCode = result.status === 'ERROR' ? 503 : (result.valid ? 200 : 400);
+  return res.status(statusCode).json(result);
+}
+
+app.post('/api/ai/validate-image', auth, upload.single('image'), asyncRoute(handleImageValidationRoute));
+app.post('/api/ai/validate-photo', auth, upload.single('image'), asyncRoute(handleImageValidationRoute));
 
 app.get('/api/reports', auth, asyncRoute(async (req, res) => {
   const reports = await repository.listReports(req.user, req.query.type);
@@ -505,55 +513,68 @@ app.post('/api/reports', auth, upload.array('images', 5), validateImageContent, 
     return res.status(400).json({ error: dateError });
   }
 
-  // Validate uploaded photos against selected category
-  const validFiles = [];
-  const rejectedFiles = [];
-  let categoryErrorMsg = '';
+  // Server-side AI Vision Validation on uploaded images
+  if (req.files && req.files.length > 0) {
+    for (const file of req.files) {
+      let buffer = null;
+      try {
+        buffer = fs.readFileSync(file.path);
+      } catch (readErr) {
+        removeTemporaryUploads(req.files);
+        return res.status(500).json({ error: 'Failed to read uploaded image file.' });
+      }
 
-  let clientMeta = [];
-  try {
-    if (req.body.imageMeta) {
-      clientMeta = JSON.parse(req.body.imageMeta);
-    }
-  } catch {}
-
-  for (let i = 0; i < (req.files || []).length; i++) {
-    const file = req.files[i];
-    const meta = clientMeta[i] || {};
-    const labels = meta.labels || (req.body.imageLabels ? JSON.parse(req.body.imageLabels) : []);
-
-    let check = { valid: true };
-    if (meta.valid === false) {
-      check = { valid: false, message: meta.message || `Uploaded photo is not valid as category ${parsed.data.category}.` };
-    } else {
-      check = await validatePhotoCategory({
-        buffer: fs.readFileSync(file.path),
+      const testScenario = req.body.testScenario || null;
+      const validation = await validateImageWithAI({
+        buffer,
         mimetype: file.mimetype,
         category: parsed.data.category,
+        type: parsed.data.type,
         item: parsed.data.item,
-        labels,
+        testScenario,
       });
+
+      if (validation.status === 'ERROR') {
+        removeTemporaryUploads(req.files);
+        return res.status(503).json({
+          error: validation.message || VALIDATION_MESSAGES.ERROR,
+          validation: {
+            status: 'ERROR',
+            selectedCategory: parsed.data.category,
+            message: validation.message || VALIDATION_MESSAGES.ERROR,
+          },
+        });
+      }
+
+      if (validation.status === 'UNCERTAIN') {
+        removeTemporaryUploads(req.files);
+        return res.status(400).json({
+          error: validation.message || VALIDATION_MESSAGES.UNCERTAIN,
+          validation: {
+            status: 'UNCERTAIN',
+            selectedCategory: parsed.data.category,
+            detectedObject: validation.detectedObject || 'Unclear',
+            message: validation.message || VALIDATION_MESSAGES.UNCERTAIN,
+          },
+        });
+      }
+
+      if (validation.status === 'INVALID' || !validation.valid) {
+        removeTemporaryUploads(req.files);
+        return res.status(400).json({
+          error: validation.message || VALIDATION_MESSAGES.INVALID,
+          validation: {
+            status: 'INVALID',
+            selectedCategory: parsed.data.category,
+            detectedObject: validation.detectedObject || 'Incompatible item',
+            message: validation.message || VALIDATION_MESSAGES.INVALID,
+          },
+        });
+      }
     }
-
-    if (!check.valid) {
-      rejectedFiles.push(file);
-      categoryErrorMsg = check.message || `Uploaded photo is not valid as category ${parsed.data.category}.`;
-    } else {
-      validFiles.push(file);
-    }
   }
 
-  // Discard rejected files so they are not kept on ephemeral disk or considered
-  if (rejectedFiles.length > 0) {
-    removeTemporaryUploads(rejectedFiles);
-  }
-
-  // If user provided files, but ALL files were rejected as invalid for the category
-  if ((req.files || []).length > 0 && validFiles.length === 0) {
-    return res.status(400).json({ error: categoryErrorMsg || 'Uploaded photo is not valid as category.' });
-  }
-
-  const images = validFiles.map((file) => `/uploads/${file.filename}`);
+  const images = (req.files || []).map((file) => `/uploads/${file.filename}`);
   if (persistence.mode === 'mongodb' && repository.saveUpload) {
     for (const file of validFiles) {
       try {
@@ -901,7 +922,7 @@ if (fs.existsSync(webDist)) {
   app.get('*', (req, res, next) => (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) ? next() : res.sendFile(path.join(webDist, 'index.html')));
 }
 
-export { app, repository, validateReportDate };
+export { app, repository, validateReportDate, jwtSecret };
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   app.listen(port, () => console.log(`OWNTRACE API listening on ${port} (${demo ? 'demo' : 'configured'} mode; ${persistence.mode} persistence)`));
 }

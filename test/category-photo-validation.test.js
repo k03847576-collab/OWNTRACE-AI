@@ -5,84 +5,190 @@ import {
   detectCategoryFromLabels,
   isImageLabelMatchingCategory,
 } from '../shared/item-categories.js';
-import { validatePhotoCategory } from '../server/services/vision-validator.js';
+import { validateImageWithAI, VALIDATION_MESSAGES } from '../server/services/vision-validator.js';
+import { signUserToken } from '../server/services/auth-tokens.js';
 
-test('detectCategoryFromLabels correctly classifies visual labels into platform categories', () => {
-  // Spectacles / Glasses -> Accessories
-  assert.equal(detectCategoryFromLabels(['sunglasses, dark glasses, shades'])?.detectedCategory, 'Accessories');
-  assert.equal(detectCategoryFromLabels(['eyeglasses, spectacles, specs'])?.detectedCategory, 'Accessories');
-  assert.equal(detectCategoryFromLabels(['sunglass'])?.detectedCategory, 'Accessories');
+process.env.OWNTRACE_SKIP_ENV_FILE = 'true';
+process.env.PERSISTENCE_MODE = 'json';
+process.env.DEMO_MODE = 'true';
+process.env.AI_PROVIDER = 'mock';
 
-  // Electronics
-  assert.equal(detectCategoryFromLabels(['cellular telephone, mobile phone'])?.detectedCategory, 'Electronics');
-  assert.equal(detectCategoryFromLabels(['laptop, laptop computer'])?.detectedCategory, 'Electronics');
+const { app, jwtSecret } = await import('../server/index.js');
 
-  // Bags
-  assert.equal(detectCategoryFromLabels(['backpack, back pack, bookbag'])?.detectedCategory, 'Bags');
-  assert.equal(detectCategoryFromLabels(['handbag, pocketbook, purse'])?.detectedCategory, 'Bags');
+const validPng = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000002000154a24f9a0000000049454e44ae426082', 'hex');
 
-  // Wallets
-  assert.equal(detectCategoryFromLabels(['wallet, billfold, notecase'])?.detectedCategory, 'Wallets');
-
-  // Documents
-  assert.equal(detectCategoryFromLabels(['passport'])?.detectedCategory, 'Documents');
-  assert.equal(detectCategoryFromLabels(['envelope'])?.detectedCategory, 'Documents');
-});
-
-test('isImageLabelMatchingCategory validates and rejects mismatched photo labels', () => {
-  // User's specific scenario: Spectacles uploaded with Documents or Bags
-  const spectaclesResult1 = isImageLabelMatchingCategory(['eyeglasses, spectacles, specs'], 'Documents');
-  assert.equal(spectaclesResult1.valid, false);
-  assert.equal(spectaclesResult1.detectedCategory, 'Accessories');
-  assert.equal(spectaclesResult1.message, 'Uploaded photo is not valid as category Documents.');
-
-  const spectaclesResult2 = isImageLabelMatchingCategory(['sunglasses, dark glasses, shades'], 'Bags');
-  assert.equal(spectaclesResult2.valid, false);
-  assert.equal(spectaclesResult2.detectedCategory, 'Accessories');
-  assert.equal(spectaclesResult2.message, 'Uploaded photo is not valid as category Bags.');
-
-  // Spectacles uploaded with Accessories -> Valid
-  const spectaclesValid = isImageLabelMatchingCategory(['eyeglasses, spectacles, specs'], 'Accessories');
-  assert.equal(spectaclesValid.valid, true);
-
-  // Phone with Electronics -> Valid
-  const phoneValid = isImageLabelMatchingCategory(['cellular telephone, mobile phone'], 'Electronics');
-  assert.equal(phoneValid.valid, true);
-
-  // Phone with Clothing -> Invalid
-  const phoneInvalid = isImageLabelMatchingCategory(['cellular telephone, mobile phone'], 'Clothing');
-  assert.equal(phoneInvalid.valid, false);
-  assert.equal(phoneInvalid.message, 'Uploaded photo is not valid as category Clothing.');
-
-  // Category "Other" accepts any object
-  const otherAccepts = isImageLabelMatchingCategory(['sunglasses'], 'Other');
-  assert.equal(otherAccepts.valid, true);
-});
-
-test('validatePhotoCategory rejects mismatched items and accepts matching items', async () => {
-  // Reject spectacles under Documents
-  const res1 = await validatePhotoCategory({
-    labels: ['eyeglasses, spectacles, specs'],
-    category: 'Documents',
-    item: 'ID Card',
+test('TEST 1: Selected category: Electronics + Uploaded image: Laptop -> Accepted', async () => {
+  const result = await validateImageWithAI({
+    buffer: validPng,
+    mimetype: 'image/png',
+    category: 'Electronics',
+    type: 'lost',
+    item: 'Laptop',
+    provider: 'mock',
+    testScenario: 'laptop',
   });
-  assert.equal(res1.valid, false);
-  assert.equal(res1.message, 'Uploaded photo is not valid as category Documents.');
 
-  // Reject spectacles under Bags
-  const res2 = await validatePhotoCategory({
-    labels: ['sunglasses, dark glasses, shades'],
+  assert.equal(result.status, 'VALID');
+  assert.equal(result.valid, true);
+  assert.equal(result.selectedCategory, 'Electronics');
+  assert.equal(result.detectedObject, 'Laptop');
+  assert.equal(result.message, VALIDATION_MESSAGES.VALID);
+});
+
+test('TEST 2: Selected category: Electronics + Uploaded image: Water Bottle -> Rejected', async () => {
+  const result = await validateImageWithAI({
+    buffer: validPng,
+    mimetype: 'image/png',
+    category: 'Electronics',
+    type: 'lost',
+    item: 'Water Bottle',
+    provider: 'mock',
+    testScenario: 'water bottle',
+  });
+
+  assert.equal(result.status, 'INVALID');
+  assert.equal(result.valid, false);
+  assert.equal(result.selectedCategory, 'Electronics');
+  assert.equal(result.detectedObject, 'Water bottle');
+  assert.equal(result.message, VALIDATION_MESSAGES.INVALID);
+});
+
+test('TEST 3: Selected category: Bags + Uploaded image: Backpack -> Accepted', async () => {
+  const result = await validateImageWithAI({
+    buffer: validPng,
+    mimetype: 'image/png',
     category: 'Bags',
-    item: 'Handbag',
+    type: 'lost',
+    item: 'Backpack',
+    provider: 'mock',
+    testScenario: 'backpack',
   });
-  assert.equal(res2.valid, false);
-  assert.equal(res2.message, 'Uploaded photo is not valid as category Bags.');
 
-  // Accept spectacles under Accessories
-  const res3 = await validatePhotoCategory({
-    labels: ['eyeglasses, spectacles, specs'],
-    category: 'Accessories',
-    item: 'Spectacles',
+  assert.equal(result.status, 'VALID');
+  assert.equal(result.valid, true);
+  assert.equal(result.selectedCategory, 'Bags');
+  assert.equal(result.detectedObject, 'Backpack');
+  assert.equal(result.message, VALIDATION_MESSAGES.VALID);
+});
+
+test('TEST 4: Selected category: Documents + Uploaded image: Shoes -> Rejected', async () => {
+  const result = await validateImageWithAI({
+    buffer: validPng,
+    mimetype: 'image/png',
+    category: 'Documents',
+    type: 'found',
+    item: 'Shoes',
+    provider: 'mock',
+    testScenario: 'shoes',
   });
-  assert.equal(res3.valid, true);
+
+  assert.equal(result.status, 'INVALID');
+  assert.equal(result.valid, false);
+  assert.equal(result.selectedCategory, 'Documents');
+  assert.equal(result.detectedObject, 'Shoes');
+  assert.equal(result.message, VALIDATION_MESSAGES.INVALID);
+});
+
+test('TEST 5: Selected category: Clothing + Uploaded image: Shirt -> Accepted', async () => {
+  const result = await validateImageWithAI({
+    buffer: validPng,
+    mimetype: 'image/png',
+    category: 'Clothing',
+    type: 'found',
+    item: 'Shirt',
+    provider: 'mock',
+    testScenario: 'shirt',
+  });
+
+  assert.equal(result.status, 'VALID');
+  assert.equal(result.valid, true);
+  assert.equal(result.selectedCategory, 'Clothing');
+  assert.equal(result.detectedObject, 'Shirt');
+  assert.equal(result.message, VALIDATION_MESSAGES.VALID);
+});
+
+test('TEST 6: Selected category: Electronics + Blurry or unclear object -> Ask user to upload clearer image', async () => {
+  const result = await validateImageWithAI({
+    buffer: validPng,
+    mimetype: 'image/png',
+    category: 'Electronics',
+    type: 'lost',
+    item: 'Something',
+    provider: 'mock',
+    testScenario: 'blurry',
+  });
+
+  assert.equal(result.status, 'UNCERTAIN');
+  assert.equal(result.valid, false);
+  assert.equal(result.selectedCategory, 'Electronics');
+  assert.equal(result.detectedObject, 'Unclear');
+  assert.equal(result.message, VALIDATION_MESSAGES.UNCERTAIN);
+});
+
+test('TEST 7: AI API unavailable -> Proper validation service error, do not accept report without validation', async () => {
+  const result = await validateImageWithAI({
+    buffer: validPng,
+    mimetype: 'image/png',
+    category: 'Electronics',
+    type: 'lost',
+    item: 'Laptop',
+    provider: 'mock',
+    testScenario: 'api_unavailable',
+  });
+
+  assert.equal(result.status, 'ERROR');
+  assert.equal(result.valid, false);
+  assert.equal(result.message, VALIDATION_MESSAGES.ERROR);
+});
+
+test('TEST 8: Submitting an invalid image via direct API request -> Backend rejects submission (HTTP 400)', async () => {
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Generate valid JWT for existing demo user
+    const token = signUserToken(
+      { id: 'demo-user', role: 'user', email: 'demo@owntrace.local', tokenVersion: 0 },
+      jwtSecret
+    );
+
+    // 2. Submit report with mismatched image (Water bottle in Electronics) directly via API
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const form = new FormData();
+    form.append('type', 'lost');
+    form.append('category', 'Electronics');
+    form.append('item', 'Smartphone');
+    form.append('color', 'Black');
+    form.append('location', 'Library L2');
+    form.append('description', 'Dropped near the charging table.');
+    form.append('date', today);
+    form.append('testScenario', 'water bottle'); // Simulates an uploaded water bottle image
+    form.append('images', new Blob([validPng], { type: 'image/png' }), 'water-bottle.png');
+
+    const reportRes = await fetch(`${baseUrl}/api/reports`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+
+    assert.equal(reportRes.status, 400);
+    const data = await reportRes.json();
+    assert.equal(data.error, VALIDATION_MESSAGES.INVALID);
+    assert.equal(data.validation?.status, 'INVALID');
+    assert.equal(data.validation?.selectedCategory, 'Electronics');
+    assert.equal(data.validation?.detectedObject, 'Water bottle');
+
+    // 3. Verify no report was created in the database
+    const listRes = await fetch(`${baseUrl}/api/reports`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const listData = await listRes.json();
+    const foundMismatched = listData.reports.some((r) => r.item === 'Smartphone' && r.description.includes('Dropped near the charging table.'));
+    assert.equal(foundMismatched, false, 'Invalid report must never be created in database');
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
