@@ -502,7 +502,21 @@ app.get('/api/ai/models', auth, asyncRoute(async (req, res) => {
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
   });
   const data = await response.json();
-  return res.json({ status: response.status, data });
+
+  // Test direct generateContent on gemini-2.5-flash
+  const genUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(apiKey);
+  const genRes = await fetch(genUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: 'Hello' }] }]
+    })
+  });
+  const genText = await genRes.text();
+  let genJson;
+  try { genJson = JSON.parse(genText); } catch { genJson = genText; }
+
+  return res.json({ status: response.status, listStatus: response.status, genStatus: genRes.status, genResult: genJson });
 }));
 
 app.get('/api/reports', auth, asyncRoute(async (req, res) => {
