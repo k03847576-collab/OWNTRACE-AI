@@ -494,6 +494,16 @@ async function handleImageValidationRoute(req, res) {
 
 app.post('/api/ai/validate-image', auth, upload.single('image'), asyncRoute(handleImageValidationRoute));
 app.post('/api/ai/validate-photo', auth, upload.single('image'), asyncRoute(handleImageValidationRoute));
+app.get('/api/ai/models', auth, asyncRoute(async (req, res) => {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.AI_API_KEY || '').trim().replace(/^['"]|['"]$/g, '');
+  if (!apiKey) return res.json({ error: 'No API key configured.' });
+  const listUrl = 'https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(apiKey);
+  const response = await fetch(listUrl, {
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+  });
+  const data = await response.json();
+  return res.json({ status: response.status, data });
+}));
 
 app.get('/api/reports', auth, asyncRoute(async (req, res) => {
   const reports = await repository.listReports(req.user, req.query.type);
