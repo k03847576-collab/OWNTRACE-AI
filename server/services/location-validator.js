@@ -238,6 +238,21 @@ export async function validateLocationWithGeocoding(rawLocation, options = {}) {
     };
   }
 
+  // 4b. Fast-path: Common campus, institutional, or facility locations (before external network call)
+  // Examples: "Library", "Cafeteria", "College cafeteria", "Gym Locker Area", "Study Room 3", "Main building", "College campus", "Shopping mall", "Railway station", "Bus stand"
+  if (matchesIndoorOrFacility(location)) {
+    const hasGibberish = tokens.some((t) => isGibberishToken(t));
+    if (!hasGibberish) {
+      return {
+        status: 'VALID',
+        valid: true,
+        message: LOCATION_VALIDATION_MESSAGES.VALID,
+        location,
+        resolvedPlace: location,
+      };
+    }
+  }
+
   // 5. Hierarchical Geocoding Search
   const parts = splitLocationHierarchy(location);
 

@@ -315,7 +315,68 @@ function UserManagement({ data, onRoleChange }) {
     <SectionHeading title="User Management" description="Review accounts, assign roles, and initiate secure password recovery." count={data.users.length}/>
     {resetError && <div className="notice">{resetError}</div>}
     {resetInfo && <div className="panel reset-code-panel"><b>One-time recovery code for {resetInfo.email}</b><p>Give this code to the verified account owner through a separate trusted channel. It expires at {new Date(resetInfo.expiresAt).toLocaleTimeString()} and is only shown now.</p><code>{resetInfo.resetToken}</code><button type="button" className="button button-light button-small" onClick={async()=>{try{await navigator.clipboard.writeText(resetInfo.resetToken);setCopied(true)}catch{setResetError('Clipboard access was denied. Select and copy the code manually.')}}}>{copied?'Copied':'Copy code'}</button></div>}
-    <div className="panel admin-table-wrap"><table className="admin-table"><thead><tr><th>Name</th><th>Email</th><th>Organization</th><th>Role</th><th>Access</th><th>Password</th></tr></thead><tbody>{data.users.map((user) => <tr key={user.id}><td>{user.name}</td><td>{user.email}</td><td>{data.organizations.find((org) => org.id === user.orgId)?.name || '?'}</td><td><span className="role-label">{user.role}</span></td><td><select aria-label={`Change role for ${user.name}`} value={user.role} onChange={(event) => onRoleChange(user, event.target.value)}><option value="user">User</option><option value="staff">Organization Staff</option><option value="admin">Administrator</option></select></td><td><button type="button" className="button button-light button-small" onClick={() => issueReset(user)}>Issue code</button></td></tr>)}</tbody></table>{data.users.length === 0 && <EmptyState title="No user accounts" text="Accounts will appear when people register."/>}</div>
+    <div className="admin-table-container">
+      <div className="admin-table-scroll">
+        <table className="admin-table admin-users-table">
+          <thead>
+            <tr>
+              <th scope="col" className="col-user-name">NAME</th>
+              <th scope="col" className="col-user-email">EMAIL</th>
+              <th scope="col" className="col-user-org">ORGANIZATION</th>
+              <th scope="col" className="col-user-role">ROLE</th>
+              <th scope="col" className="col-user-access">ACCESS</th>
+              <th scope="col" className="col-user-action">PASSWORD</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.users.map((user) => {
+              const orgName = data.organizations.find((org) => org.id === user.orgId)?.name || 'Platform';
+              return (
+                <tr key={user.id} className="admin-user-row">
+                  <td className="col-user-name">
+                    <div className="user-profile-badge">
+                      <span className="user-avatar-dot">{(user.name || 'U').charAt(0).toUpperCase()}</span>
+                      <span className="user-name-text" title={user.name}>{user.name}</span>
+                    </div>
+                  </td>
+                  <td className="col-user-email">
+                    <span className="user-email-text" title={user.email}>{user.email}</span>
+                  </td>
+                  <td className="col-user-org">
+                    <span className="user-org-text" title={orgName}>{orgName}</span>
+                  </td>
+                  <td className="col-user-role">
+                    <span className={`role-badge role-${user.role}`}>{user.role}</span>
+                  </td>
+                  <td className="col-user-access">
+                    <select
+                      className="admin-role-select"
+                      aria-label={`Change role for ${user.name}`}
+                      value={user.role}
+                      onChange={(event) => onRoleChange(user, event.target.value)}
+                    >
+                      <option value="user">User</option>
+                      <option value="staff">Organization Staff</option>
+                      <option value="admin">Administrator</option>
+                    </select>
+                  </td>
+                  <td className="col-user-action">
+                    <button
+                      type="button"
+                      className="button button-light button-small admin-reset-btn"
+                      onClick={() => issueReset(user)}
+                    >
+                      Issue code
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {data.users.length === 0 && <EmptyState title="No user accounts" text="Accounts will appear when people register."/>}
+    </div>
     <p className="admin-data-note"><ShieldCheck size={14}/> Staff assignments require an existing organization. Reset codes are stored as hashes and are never included in audit logs.</p>
   </>;
 }
@@ -415,17 +476,14 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
       const currentStatus = match.status || match.lost.status;
       return (
         <article className="panel admin-match admin-match-rich" key={match.id}>
-          <div
-            className="admin-match-score"
-            style={match.physicalIdentityConfidence >= 75 ? { borderColor: '#10b981', background: 'rgba(16, 185, 129, 0.08)' } : (match.score < 50 ? { borderColor: '#cbd5e1', background: '#f8fafc' } : {})}
-          >
-            <Sparkles size={20} style={match.physicalIdentityConfidence >= 75 ? { color: '#059669' } : {}} />
+          <div className={`admin-match-score ${match.physicalIdentityConfidence >= 75 ? 'score-high' : match.score < 50 ? 'score-low' : 'score-med'}`}>
+            <Sparkles size={20} className="score-icon" />
             {match.score ? (
-              <span style={{ fontSize: '13px', fontWeight: 'bold', color: match.physicalIdentityConfidence >= 75 ? '#059669' : 'inherit' }}>
+              <span className="score-num">
                 {match.score}% score
               </span>
             ) : null}
-            <small style={{ fontWeight: 600, color: match.physicalIdentityConfidence >= 75 ? '#059669' : '#64748b' }}>
+            <small className="score-label">
               {match.strength || 'Candidate Lead'}
             </small>
           </div>
@@ -446,87 +504,87 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
               <span className={`status status-${match.found.status?.toLowerCase().replaceAll(' ', '-')}`}>{match.found.status}</span>
             </div>
           </div>
-          <div>
+          <div className="admin-match-details">
             {match.isExactImageDuplicate && (
-              <div style={{ marginBottom: '8px', padding: '6px 12px', background: '#ecfdf5', borderRadius: '6px', border: '1px solid #a7f3d0', color: '#065f46', fontSize: '11px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Sparkles size={14} style={{ color: '#059669' }} />
+              <div className="match-duplicate-banner">
+                <Sparkles size={14} />
                 <span>Exact image duplicate detected: Identical image file uploaded to both reports (100% duplicate match)</span>
               </div>
             )}
             {/* Multi-Stage Metrics Breakdown */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))', gap: '8px', margin: '10px 0', padding: '10px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-              <div>
-                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>CATEGORY</small>
-                <strong style={{ color: match.categoryCompatibility === 'Incompatible' ? '#b91c1c' : '#047857', fontSize: '12px' }}>
+            <div className="match-breakdown-grid">
+              <div className="match-metric-col">
+                <small>CATEGORY</small>
+                <strong className={match.categoryCompatibility === 'Incompatible' ? 'val-danger' : 'val-success'}>
                   {match.categoryCompatibility || 'Compatible'}
                 </strong>
               </div>
-              <div>
-                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>ATTRIBUTES</small>
-                <strong style={{ fontSize: '12px', color: '#1e293b' }}>
+              <div className="match-metric-col">
+                <small>ATTRIBUTES</small>
+                <strong>
                   {typeof match.attributeSimilarity === 'number' ? `${match.attributeSimilarity}%` : 'Insufficient evidence'}
                 </strong>
               </div>
-              <div>
-                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>VISUAL APPEARANCE</small>
-                <strong style={{ fontSize: '12px', color: '#1e293b' }}>
+              <div className="match-metric-col">
+                <small>VISUAL APPEARANCE</small>
+                <strong>
                   {typeof match.visualAppearanceSimilarity === 'number' ? `${match.visualAppearanceSimilarity}%` : 'Insufficient evidence'}
                 </strong>
               </div>
-              <div>
-                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>PHYSICAL IDENTITY</small>
-                <strong style={{ fontSize: '12px', color: match.physicalIdentityConfidence >= 75 ? '#047857' : (match.physicalIdentityConfidence >= 50 ? '#d97706' : '#64748b') }}>
+              <div className="match-metric-col">
+                <small>PHYSICAL IDENTITY</small>
+                <strong className={match.physicalIdentityConfidence >= 75 ? 'val-success' : (match.physicalIdentityConfidence >= 50 ? 'val-warning' : 'val-muted')}>
                   {typeof match.physicalIdentityConfidence === 'number' ? `${match.physicalIdentityConfidence}%` : 'Insufficient evidence'}
                 </strong>
               </div>
-              <div>
-                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>LOCATION</small>
-                <strong style={{ fontSize: '12px', color: '#1e293b' }}>
+              <div className="match-metric-col">
+                <small>LOCATION</small>
+                <strong>
                   {typeof match.locationCompatibility === 'number' ? `${match.locationCompatibility}%` : 'Unspecified'}
                 </strong>
               </div>
-              <div>
-                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>DATE</small>
-                <strong style={{ fontSize: '12px', color: '#1e293b' }}>
+              <div className="match-metric-col">
+                <small>DATE</small>
+                <strong>
                   {typeof match.dateCompatibility === 'number' ? `${match.dateCompatibility}%` : 'Unspecified'}
                 </strong>
               </div>
             </div>
 
             {/* AI Evidence Analysis */}
-            <div style={{ margin: '8px 0', fontSize: '11px', lineHeight: '1.5' }}>
+            <div className="match-evidence-analysis">
               {match.positiveEvidence?.length > 0 && (
-                <div style={{ marginBottom: '6px' }}>
-                  <span style={{ color: '#047857', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <div className="match-evidence-group positive">
+                  <span className="evidence-header val-success">
                     <Check size={12}/> Positive matching evidence:
                   </span>
-                  <ul style={{ margin: '2px 0 0 16px', padding: 0, color: '#334155' }}>
+                  <ul>
                     {match.positiveEvidence.map((e, idx) => <li key={idx}>{e}</li>)}
                   </ul>
                 </div>
               )}
               {match.contradictoryEvidence?.length > 0 && (
-                <div style={{ marginBottom: '6px' }}>
-                  <span style={{ color: '#dc2626', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <div className="match-evidence-group contradictory">
+                  <span className="evidence-header val-danger">
                     <TriangleAlert size={12}/> Contradictory evidence:
                   </span>
-                  <ul style={{ margin: '2px 0 0 16px', padding: 0, color: '#991b1b' }}>
+                  <ul>
                     {match.contradictoryEvidence.map((c, idx) => <li key={idx}>{c}</li>)}
                   </ul>
                 </div>
               )}
               {match.missingEvidence?.length > 0 && (
-                <div style={{ marginBottom: '6px' }}>
-                  <span style={{ color: '#d97706', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <div className="match-evidence-group missing">
+                  <span className="evidence-header val-warning">
                     <Info size={12}/> Missing identifying details:
                   </span>
-                  <ul style={{ margin: '2px 0 0 16px', padding: 0, color: '#475569' }}>
+                  <ul>
                     {match.missingEvidence.map((m, idx) => <li key={idx}>{m}</li>)}
                   </ul>
                 </div>
               )}
               {match.aiRecommendation && (
-                <div style={{ marginTop: '6px', padding: '6px 10px', background: '#eff6ff', borderRadius: '6px', borderLeft: '3px solid #3b82f6', color: '#1e40af' }}>
+                <div className="match-ai-recommendation">
                   <strong>AI Assessment:</strong> {match.aiRecommendation}
                 </div>
               )}
@@ -1042,7 +1100,39 @@ function ClaimReview({ claims, focusedClaimId = '', onRefresh, onClearFocus }) {
 }
 
 function Deposits({ records = [] }) {
-  return <><SectionHeading title="Police / Authority Deposits" description="Custody records entered by authorized organization staff." count={records.length}/><div className="panel admin-table-wrap"><table className="admin-table"><thead><tr><th>Authority</th><th>Report</th><th>Receipt reference</th><th>Deposit date</th><th>Staff notes</th></tr></thead><tbody>{records.map((record) => <tr key={record.id}><td>{record.authority}</td><td>{record.reportId}</td><td>{record.reference || '—'}</td><td>{new Date(record.date).toLocaleString()}</td><td>{record.notes || '—'}</td></tr>)}</tbody></table>{records.length === 0 && <EmptyState title="No deposit records" text="Authority deposits are recorded from the organization dashboard."/>}</div><p className="admin-data-note"><ShieldCheck size={14}/> These are application records. No police database integration is configured.</p></>;
+  return (
+    <>
+      <SectionHeading title="Police / Authority Deposits" description="Custody records entered by authorized organization staff." count={records.length}/>
+      <div className="admin-table-container">
+        <div className="admin-table-scroll">
+          <table className="admin-table admin-deposits-table">
+            <thead>
+              <tr>
+                <th scope="col" className="col-dep-auth">AUTHORITY</th>
+                <th scope="col" className="col-dep-report">REPORT</th>
+                <th scope="col" className="col-dep-ref">RECEIPT REFERENCE</th>
+                <th scope="col" className="col-dep-date">DEPOSIT DATE</th>
+                <th scope="col" className="col-dep-notes">STAFF NOTES</th>
+              </tr>
+            </thead>
+            <tbody>
+              {records.map((record) => (
+                <tr key={record.id} className="admin-deposit-row">
+                  <td className="col-dep-auth"><strong className="dep-auth-name">{record.authority}</strong></td>
+                  <td className="col-dep-report"><span className="dep-report-id">{record.reportId}</span></td>
+                  <td className="col-dep-ref"><code className="dep-ref-code">{record.reference || '—'}</code></td>
+                  <td className="col-dep-date"><span className="dep-date-text">{new Date(record.date).toLocaleString()}</span></td>
+                  <td className="col-dep-notes"><span className="dep-notes-text">{record.notes || '—'}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {records.length === 0 && <EmptyState title="No deposit records" text="Authority deposits are recorded from the organization dashboard."/>}
+      </div>
+      <p className="admin-data-note"><ShieldCheck size={14}/> These are application records. No police database integration is configured.</p>
+    </>
+  );
 }
 
 function Analytics({ data }) {
