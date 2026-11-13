@@ -346,17 +346,17 @@ export async function enhanceMatchesWithAI(matches, { getImageBuffer, apiKey } =
         const attrSimilarity = typeof visual.attributeSimilarity === 'number' ? visual.attributeSimilarity : 50;
 
         let strengthLabel = visual.strength || 'Weak Candidate';
-        if (calibratedScore >= 85 && identityConfidence >= 75) {
+        if (calibratedScore >= 90) {
+          strengthLabel = 'Very Strong Candidate Match';
+        } else if (calibratedScore >= 75) {
           strengthLabel = 'Strong Candidate Match';
-        } else if (calibratedScore >= 70) {
+        } else if (calibratedScore >= 55) {
           strengthLabel = 'Possible Match — Requires Review';
-        } else if (calibratedScore >= 50) {
-          strengthLabel = 'Weak Candidate — Do Not Auto-Promote';
         } else {
-          strengthLabel = 'Low Confidence Lead';
+          strengthLabel = 'Weak Candidate — Do Not Auto-Promote';
         }
 
-        const isVisualVerified = Boolean(visual.hasImageAnalysis && identityConfidence >= 70);
+        const isVisualVerified = Boolean(visual.hasImageAnalysis && (visual.isExactImageDuplicate || identityConfidence >= 70 || calibratedScore >= 85));
 
         return {
           ...match,
@@ -366,6 +366,10 @@ export async function enhanceMatchesWithAI(matches, { getImageBuffer, apiKey } =
           visualAppearanceSimilarity: appearanceSimilarity,
           physicalIdentityConfidence: identityConfidence,
           categoryCompatibility: visual.categoryCompatibility || 'Compatible',
+          locationCompatibility: visual.locationCompatibility ?? 100,
+          dateCompatibility: visual.dateCompatibility ?? 100,
+          isExactImageDuplicate: Boolean(visual.isExactImageDuplicate),
+          imageDuplicateMetric: visual.imageDuplicateMetric ?? null,
           positiveEvidence: visual.positiveEvidence || [],
           contradictoryEvidence: visual.contradictoryEvidence || [],
           missingEvidence: visual.missingEvidence || [],
@@ -380,10 +384,10 @@ export async function enhanceMatchesWithAI(matches, { getImageBuffer, apiKey } =
           label: match.label || 'Possible Match — Admin Verification Required',
           aiVisionBadge: isVisualVerified
             ? 'Verified Physical Identity'
-            : (visual.hasImageAnalysis ? 'Visual Inspected — Generic Appearance' : null),
+            : (visual.hasImageAnalysis ? 'Visual Inspected — Candidate Lead' : null),
           reasons: combinedReasons,
           limitations: visual.hasImageAnalysis
-            ? 'Identity-based multi-stage AI matching. Evaluates distinctive features, wear, and physical identity. Physical handover requires administrator verification.'
+            ? 'Evidence-based multi-stage AI matching. Evaluates distinctive features, wear, and physical identity. Physical handover requires administrator verification.'
             : 'AI-powered semantic text and report-metadata comparison. Administrator verification required before item release.',
         };
       } catch (err) {

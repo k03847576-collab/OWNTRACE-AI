@@ -18,6 +18,7 @@ import { createPostgresRepository } from './data/postgres-repository.js';
 import { createMongoApplicationRepository } from './data/mongodb-repository.js';
 import { findVerifiedUserFromToken, signUserToken } from './services/auth-tokens.js';
 import { buildMatches, enhanceMatchesWithAI } from './services/matcher.js';
+import { clearVisionMatchCache } from './services/vision-matcher.js';
 import { OWNERSHIP_REVIEW_STATUSES } from '../shared/ownership-verification.js';
 import { getAppDateString, getAppMinLostDateString } from '../shared/item-categories.js';
 import { validateImageWithAI, validatePhotoCategory, VALIDATION_MESSAGES } from './services/vision-validator.js';
@@ -685,6 +686,7 @@ app.patch('/api/reports/:id', auth, role('user'), asyncRoute(async (req, res) =>
   if (result.kind === 'not_found') return res.status(404).json({ error: 'Report not found.' });
   if (result.kind === 'claim_workflow_active') return res.status(409).json({ error: 'This report cannot be edited while its ownership claim is active.' });
   if (result.kind === 'invalid_report_state') return res.status(409).json({ error: 'This report can no longer be edited in its current status.' });
+  clearVisionMatchCache(req.params.id);
   return res.json({ report: { ...clean(result.report), editable: true } });
 }));
 app.patch('/api/reports/:id/status', auth, role('staff', 'admin'), asyncRoute(async (req, res) => {
@@ -693,6 +695,7 @@ app.patch('/api/reports/:id/status', auth, role('staff', 'admin'), asyncRoute(as
   if (result.kind === 'not_found') return res.status(404).json({ error: 'Report not found.' });
   if (result.kind === 'invalid_transition') return res.status(409).json({ error: 'That report cannot transition to the requested status.' });
   if (result.kind === 'claim_workflow_active') return res.status(409).json({ error: 'Resolve the linked claim workflow before changing this report status.' });
+  clearVisionMatchCache(req.params.id);
   return res.json({ report: clean(result.report) });
 }));
 app.patch('/api/admin/reports/:id/moderation', auth, role('admin'), asyncRoute(async (req, res) => {

@@ -1,10 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import jpeg from 'jpeg-js';
+import { PNG } from 'pngjs';
 import { CATEGORY_ITEMS } from '../../shared/item-categories.js';
 
 // In-memory cache for visual match analysis (1-hour TTL)
 const visionMatchCache = new Map();
 const CACHE_TTL_MS = 1000 * 60 * 60;
+
+/**
+ * Clears cached visual match assessments.
+ * If reportId is provided, clears entries referencing that report.
+ */
+export function clearVisionMatchCache(reportId = null) {
+  if (!reportId) {
+    visionMatchCache.clear();
+    return;
+  }
+  for (const [key] of visionMatchCache.entries()) {
+    if (key.includes(reportId)) {
+      visionMatchCache.delete(key);
+    }
+  }
+}
 
 function resolveApiKey(overrideKey) {
   const raw =
@@ -192,8 +211,204 @@ export function extractPhysicalFeatures(text) {
   return [...features];
 }
 
+// =========================================================================
+// COMPUTER VISION & PERCEPTUAL IMAGE PROCESSING
+// =========================================================================
+
 /**
- * Multi-stage evaluation of item attributes, distinctive marks, and brand identity.
+ * Computes a SHA-256 cryptographic digest of an image buffer.
+ */
+export function computeImageSha256(buffer) {
+  if (!buffer || !Buffer.isBuffer(buffer)) return null;
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+/**
+ * Safely decodes a JPEG or PNG image buffer into raw RGBA pixel data.
+ */
+export function decodeImageSafe(buffer, mimetype = '') {
+  if (!buffer || !Buffer.isBuffer(buffer) || buffer.length < 16) return null;
+
+  const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8;
+  const isPng = buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+
+  if (isJpeg || mimetype.includes('jpeg') || mimetype.includes('jpg')) {
+    try {
+      const decoded = jpeg.decode(buffer, { useTArray: true, maxMemoryUsageInMB: 64 });
+      if (decoded && decoded.width > 0 && decoded.height > 0 && decoded.data) {
+        return {
+          width: decoded.width,
+          height: decoded.height,
+          data: decoded.data,
+          format: 'jpeg',
+        };
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
+  if (isPng || mimetype.includes('png')) {
+    try {
+      const png = PNG.sync.read(buffer);
+      if (png && png.width > 0 && png.height > 0 && png.data) {
+        return {
+          width: png.width,
+          height: png.height,
+          data: png.data,
+          format: 'png',
+        };
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Computes perceptual visual features: dHash (gradient difference hash),
+ * aHash (average luminance hash), 3D color histogram, and quality metrics.
+ */
+export function computeImageFeatures(decoded) {
+  if (!decoded || !decoded.data) return null;
+  const { width, height, data } = decoded;
+  const totalPixels = width * height;
+  if (totalPixels <= 0) return null;
+
+  const aspectRatio = width / height;
+
+  // Downsample to 9 cols x 8 rows for gradient difference hash (dHash) & average hash (aHash)
+  const grayGrid = [];
+  let sumLum = 0;
+  let sumSqLum = 0;
+
+  for (let y = 0; y < 8; y++) {
+    const row = [];
+    const srcY = Math.min(height - 1, Math.floor((y + 0.5) * (height / 8)));
+    for (let x = 0; x < 9; x++) {
+      const srcX = Math.min(width - 1, Math.floor((x + 0.5) * (width / 9)));
+      const idx = (srcY * width + srcX) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      row.push(lum);
+      if (x < 8) {
+        sumLum += lum;
+        sumSqLum += lum * lum;
+      }
+    }
+    grayGrid.push(row);
+  }
+
+  const meanLum = sumLum / 64;
+  const variance = Math.max(0, (sumSqLum / 64) - (meanLum * meanLum));
+  const contrast = Math.sqrt(variance);
+
+  let dHash = 0n;
+  let aHash = 0n;
+  let bitPos = 0n;
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      if (grayGrid[y][x] > grayGrid[y][x + 1]) {
+        dHash |= (1n << bitPos);
+      }
+      if (grayGrid[y][x] > meanLum) {
+        aHash |= (1n << bitPos);
+      }
+      bitPos++;
+    }
+  }
+
+  // 64-bin 3D RGB Color Histogram (4 bins per channel)
+  const hist = new Float32Array(64);
+  const step = Math.max(1, Math.floor(totalPixels / 10000));
+  let sampledCount = 0;
+  for (let i = 0; i < data.length; i += 4 * step) {
+    const rBin = Math.min(3, Math.floor(data[i] / 64));
+    const gBin = Math.min(3, Math.floor(data[i + 1] / 64));
+    const bBin = Math.min(3, Math.floor(data[i + 2] / 64));
+    hist[(rBin << 4) | (gBin << 2) | bBin]++;
+    sampledCount++;
+  }
+  if (sampledCount > 0) {
+    for (let i = 0; i < 64; i++) hist[i] /= sampledCount;
+  }
+
+  return {
+    width,
+    height,
+    aspectRatio,
+    dHash,
+    aHash,
+    hist,
+    meanLum,
+    contrast,
+    isPoorQuality: contrast < 10 || meanLum < 12 || meanLum > 245,
+  };
+}
+
+function hammingDistanceBigInt(h1, h2) {
+  let x = h1 ^ h2;
+  let dist = 0;
+  while (x > 0n) {
+    if (x & 1n) dist++;
+    x >>= 1n;
+  }
+  return dist;
+}
+
+function histogramIntersection(h1, h2) {
+  let sim = 0;
+  for (let i = 0; i < 64; i++) {
+    sim += Math.min(h1[i], h2[i]);
+  }
+  return Math.min(1, Math.max(0, sim));
+}
+
+/**
+ * Compares two extracted image feature sets and produces objective computer vision scores.
+ */
+export function compareImageFeatures(featA, featB) {
+  if (!featA || !featB) return null;
+
+  const dHashDist = hammingDistanceBigInt(featA.dHash, featB.dHash);
+  // 0 bits = identical; <=6 bits = visually very close; >=28 bits = different structure
+  const dHashSim = Math.max(0, Math.min(100, Math.round(100 - (dHashDist / 26) * 100)));
+
+  const aHashDist = hammingDistanceBigInt(featA.aHash, featB.aHash);
+  const aHashSim = Math.max(0, Math.min(100, Math.round(100 - (aHashDist / 26) * 100)));
+
+  const colorSim = Math.round(histogramIntersection(featA.hist, featB.hist) * 100);
+
+  const arDiff = Math.abs(featA.aspectRatio - featB.aspectRatio);
+  const arSim = Math.max(0, Math.min(100, Math.round(100 - arDiff * 45)));
+
+  // Blended visual similarity based on structural gradient, color distribution, and geometry
+  const visualSimilarity = Math.min(
+    100,
+    Math.max(0, Math.round(0.45 * dHashSim + 0.40 * colorSim + 0.05 * aHashSim + 0.10 * arSim))
+  );
+
+  return {
+    visualSimilarity,
+    dHashSim,
+    aHashSim,
+    colorSim,
+    arSim,
+    dHashDist,
+    isPoorQuality: featA.isPoorQuality || featB.isPoorQuality,
+  };
+}
+
+// =========================================================================
+// ITEM ATTRIBUTE & IDENTITY EVALUATION
+// =========================================================================
+
+/**
+ * Multi-stage evaluation of item attributes, distinctive marks, location, date, and brand identity.
  */
 export function evaluateItemIdentityAttributes(lostReport, foundReport) {
   const lostCombined = `${lostReport.item || ''} ${lostReport.description || ''}`;
@@ -203,7 +418,7 @@ export function evaluateItemIdentityAttributes(lostReport, foundReport) {
   const contradictoryEvidence = [];
   const missingEvidence = [];
 
-  // STAGE 1: Category & Subtype Compatibility
+  // STAGE 1: Category & Subtype Compatibility (5% Category weight)
   const lostCategory = cleanText(lostReport.category);
   const foundCategory = cleanText(foundReport.category);
   const categoryMatch = Boolean(lostCategory && foundCategory && lostCategory === foundCategory);
@@ -214,9 +429,15 @@ export function evaluateItemIdentityAttributes(lostReport, foundReport) {
   const subtypeMatch = Boolean(lostSubtype && foundSubtype && lostSubtype === foundSubtype);
   const subtypeConflict = Boolean(lostSubtype && foundSubtype && lostSubtype !== foundSubtype);
 
+  let categoryCompatibilityScore = 100;
   if (categoryConflict) {
+    categoryCompatibilityScore = 0;
     contradictoryEvidence.push(`Incompatible categories: Lost is ${lostReport.category} while Found is ${foundReport.category}`);
+  } else if (!lostCategory || !foundCategory) {
+    categoryCompatibilityScore = 50;
+    missingEvidence.push('One or both reports do not declare a category');
   }
+
   if (subtypeConflict) {
     contradictoryEvidence.push(`Incompatible item types: Lost is a ${lostSubtype} while Found is a ${foundSubtype}`);
   } else if (subtypeMatch) {
@@ -224,39 +445,41 @@ export function evaluateItemIdentityAttributes(lostReport, foundReport) {
     positiveEvidence.push(`Item subtype aligns: Both specify a ${formatted}`);
   }
 
-  // STAGE 2: Brand and Model Comparison
+  // STAGE 2: Brand and Model Comparison (15% Brand weight)
   const lostBrand = getCanonicalBrand(lostCombined);
   const foundBrand = getCanonicalBrand(foundCombined);
   const brandConflict = Boolean(lostBrand && foundBrand && lostBrand !== foundBrand);
   const brandMatch = Boolean(lostBrand && foundBrand && lostBrand === foundBrand);
 
+  let brandCompatibilityScore = 70; // Non-punitive neutral baseline for generic/unbranded items
   if (brandConflict) {
+    brandCompatibilityScore = 0;
     contradictoryEvidence.push(`Brand contradiction: Lost specifies ${lostBrand.toUpperCase()} while Found specifies ${foundBrand.toUpperCase()}`);
   } else if (brandMatch) {
+    brandCompatibilityScore = 100;
     positiveEvidence.push(`Brand confirmed: Both specify ${lostBrand.toUpperCase()}`);
   } else if (foundBrand && !lostBrand) {
+    brandCompatibilityScore = 50;
     missingEvidence.push(`Lost report does not specify a brand (found item is ${foundBrand.toUpperCase()})`);
   } else if (lostBrand && !foundBrand) {
+    brandCompatibilityScore = 50;
     missingEvidence.push(`Found report does not specify a brand (lost item was ${lostBrand.toUpperCase()})`);
   } else {
-    missingEvidence.push('Neither report specifies a brand or model');
+    // Both unbranded
+    brandCompatibilityScore = 70;
+    missingEvidence.push('Neither report specifies a brand or model (unbranded item)');
   }
 
   // STAGE 3: Color and Appearance
   const lostColor = cleanText(lostReport.color);
   const foundColor = cleanText(foundReport.color);
-  const commonColors = new Set(['black', 'blue', 'silver', 'white', 'grey', 'gray']);
   let colorMatch = false;
   let colorConflict = false;
 
   if (lostColor && foundColor) {
     if (lostColor === foundColor || lostColor.includes(foundColor) || foundColor.includes(lostColor)) {
       colorMatch = true;
-      if (commonColors.has(lostColor)) {
-        positiveEvidence.push(`Color matches: Both describe ${lostColor} (common color)`);
-      } else {
-        positiveEvidence.push(`Color matches: Both describe distinctive ${lostColor}`);
-      }
+      positiveEvidence.push(`Color matches: Both describe ${lostColor}`);
     } else {
       colorConflict = true;
       contradictoryEvidence.push(`Color mismatch: Lost specifies ${lostColor} while Found specifies ${foundColor}`);
@@ -265,7 +488,16 @@ export function evaluateItemIdentityAttributes(lostReport, foundReport) {
     missingEvidence.push('One or both reports do not declare a color');
   }
 
-  // STAGE 4: Distinctive Physical Features
+  // STAGE 4: Item Name Alignment
+  const cleanItemA = cleanText(lostReport.item);
+  const cleanItemB = cleanText(foundReport.item);
+  const sameItemName = Boolean(cleanItemA && cleanItemB && (cleanItemA === cleanItemB || cleanItemA.includes(cleanItemB) || cleanItemB.includes(cleanItemA)));
+
+  if (sameItemName) {
+    positiveEvidence.push(`Item names align: "${lostReport.item}" and "${foundReport.item}"`);
+  }
+
+  // STAGE 5: Distinctive Physical Features
   const lostDistinctive = extractDistinctiveFeatures(lostCombined);
   const foundDistinctive = extractDistinctiveFeatures(foundCombined);
   const sharedDistinctive = lostDistinctive.filter((f) => foundDistinctive.includes(f));
@@ -274,80 +506,103 @@ export function evaluateItemIdentityAttributes(lostReport, foundReport) {
     positiveEvidence.push(`Distinctive physical markers match: ${sharedDistinctive.join(', ')}`);
   } else {
     if (lostDistinctive.length === 0 && foundDistinctive.length === 0) {
-      missingEvidence.push('No distinctive physical features (scratches, stickers, wear, custom case) declared');
+      missingEvidence.push('No distinctive physical features (scratches, stickers, wear, custom case) declared in text');
     } else if (lostDistinctive.length > 0) {
-      missingEvidence.push(`Lost report declared distinctive features (${lostDistinctive.join(', ')}), but found report does not mention them`);
+      missingEvidence.push(`Lost report declared distinctive features (${lostDistinctive.join(', ')}), but found report did not mention them`);
     } else {
       missingEvidence.push(`Found report notes distinctive features (${foundDistinctive.join(', ')}), but lost report did not mention them`);
     }
   }
 
-  // Location and Date Analysis
+  // STAGE 6: Location Compatibility (10% weight)
   const locationA = cleanText(lostReport.location);
   const locationB = cleanText(foundReport.location);
-  let locationPoints = 0;
+  let locationCompatibility = 0;
   if (locationA && locationB) {
     const locOverlap = locationA.split(' ').filter((w) => w.length > 3 && locationB.includes(w));
     if (locationA === locationB || locOverlap.length >= 2) {
-      locationPoints = 10;
-      positiveEvidence.push(`Location matches: Both reports specify ${locationA}`);
+      locationCompatibility = 100;
+      positiveEvidence.push(`Location matches: Both reports specify ${lostReport.location}`);
     } else if (locOverlap.length === 1) {
-      locationPoints = 7;
+      locationCompatibility = 70;
       positiveEvidence.push(`Location proximity: Reports share location context (${locOverlap[0]})`);
     } else {
-      locationPoints = 3;
+      locationCompatibility = 10;
       missingEvidence.push(`Locations differ: "${lostReport.location}" vs "${foundReport.location}"`);
     }
+  } else if (locationA || locationB) {
+    locationCompatibility = 50; // Partial neutral credit if only one is specified
+    missingEvidence.push('One report is missing location details');
   } else {
-    missingEvidence.push('One or both reports lack location details');
+    locationCompatibility = 0; // Both missing
+    missingEvidence.push('Location details not provided');
   }
 
+  // STAGE 7: Date Compatibility (10% weight)
   const lostDate = Date.parse(`${String(lostReport.date || '').slice(0, 10)}T00:00:00Z`);
   const foundDate = Date.parse(`${String(foundReport.date || '').slice(0, 10)}T00:00:00Z`);
-  let datePoints = 0;
+  let dateCompatibility = 0;
   if (!Number.isNaN(lostDate) && !Number.isNaN(foundDate)) {
     const daysApart = Math.abs(lostDate - foundDate) / 86_400_000;
     if (daysApart <= 2) {
-      datePoints = 5;
+      dateCompatibility = 100;
       positiveEvidence.push(`Dates align closely: Within ${Math.round(daysApart)} day(s)`);
     } else if (daysApart <= 7) {
-      datePoints = 3.5;
+      dateCompatibility = 80;
       positiveEvidence.push('Dates align: Within 1 week');
     } else if (daysApart <= 14) {
-      datePoints = 2;
-    } else {
+      dateCompatibility = 50;
+      positiveEvidence.push('Dates within 2 weeks');
+    } else if (daysApart <= 30) {
+      dateCompatibility = 20;
       missingEvidence.push(`Dates are ${Math.round(daysApart)} days apart`);
+    } else {
+      dateCompatibility = 0;
+      missingEvidence.push(`Dates are ${Math.round(daysApart)} days apart (>30 days)`);
     }
+  } else if (!Number.isNaN(lostDate) || !Number.isNaN(foundDate)) {
+    dateCompatibility = 50;
+    missingEvidence.push('One report is missing date details');
+  } else {
+    dateCompatibility = 0;
+    missingEvidence.push('Date details not provided');
   }
 
-  // Calculate Attribute Similarity (0-100)
+  // Calculate Attribute Similarity (20% weight, 0-100 scale)
   let attrScore = 0;
   if (!categoryConflict && !subtypeConflict) {
-    if (subtypeMatch) attrScore += 35;
-    if (brandMatch) attrScore += 35;
-    else if (foundBrand || lostBrand) attrScore += 15;
-    if (colorMatch) attrScore += (commonColors.has(lostColor) ? 15 : 30);
+    if (subtypeMatch) attrScore += 55;
+    else attrScore += 30;
+
+    if (sameItemName) attrScore += 25;
+    else attrScore += 15;
+
+    if (colorMatch) attrScore += 20;
+    else if (!lostColor || !foundColor) attrScore += 10;
   }
   const attributeSimilarity = Math.min(100, Math.max(0, attrScore));
 
   return {
     categoryMatch,
     categoryConflict,
+    categoryCompatibilityScore,
     subtypeMatch,
     subtypeConflict,
     lostSubtype,
     foundSubtype,
     brandMatch,
     brandConflict,
+    brandCompatibilityScore,
     lostBrand,
     foundBrand,
     colorMatch,
     colorConflict,
+    sameItemName,
     sharedDistinctive,
     lostDistinctive,
     foundDistinctive,
-    locationPoints,
-    datePoints,
+    locationCompatibility,
+    dateCompatibility,
     attributeSimilarity,
     positiveEvidence,
     contradictoryEvidence,
@@ -355,9 +610,13 @@ export function evaluateItemIdentityAttributes(lostReport, foundReport) {
   };
 }
 
+// =========================================================================
+// AI MULTIMODAL VISION INTEGRATIONS
+// =========================================================================
+
 /**
  * Analyzes whether an uploaded photograph corresponds to a lost/found report's description
- * using Google Gemini Multimodal Vision API with rigorous identity safeguards.
+ * using Google Gemini Multimodal Vision API.
  */
 async function callGeminiImageToDescription({ buffer, mimetype, imageReport, textReport, apiKey }) {
   const modelsToTry = [
@@ -369,14 +628,16 @@ async function callGeminiImageToDescription({ buffer, mimetype, imageReport, tex
   const base64Data = Buffer.isBuffer(buffer) ? buffer.toString('base64') : Buffer.from(buffer).toString('base64');
 
   const prompt = `You are an expert Forensic Computer Vision and AI Item Verification Specialist for a lost-and-found system.
-Your job is to determine whether the uploaded photograph could depict the EXACT SAME PHYSICAL ITEM described in the report, or if it is merely another item of the same broad product type.
+Your job is to determine whether the uploaded photograph could depict the EXACT SAME PHYSICAL ITEM described in the report.
 
 CRITICAL INSTRUCTIONS:
-- Two mobile phones, two black bags, or two wallets from the same brand are NOT automatically the same item!
-- You must carefully distinguish between:
-  1. Generic Category / Form Factor resemblance (e.g. both are black rectangular smartphones).
-  2. Product Model similarity (e.g. both appear to be Redmi Note 12).
-  3. Individual Physical Identity (is there evidence—such as distinctive damage, specific wear, stickers, exact case/cover, camera lens layout, unique marks—that proves or strongly suggests it is the EXACT SAME individual unit?).
+- Compare the object shown in the photograph with the text report's item name, color, shape, materials, and identifying marks.
+- Check for CONTRADICTIONS:
+  * Does the photo show a different brand, item category, color, or shape?
+  * If yes, add to "contradictoryVisualDetails".
+- Check for MATCHING EVIDENCE:
+  * Does the photo match the described item subtype, color, material, and distinctive marks?
+  * If yes, note them in "matchingDistinctiveMarks".
 
 Report WITH uploaded photograph:
   Role: ${imageReport.type === 'found' ? 'FOUND ITEM' : 'LOST ITEM'}
@@ -392,33 +653,19 @@ Opposite report to verify against:
   Declared Color: "${textReport.color || 'Unspecified'}"
   Description: "${textReport.description || ''}"
 
-Evaluation Rules:
-1. Examine visual features in the photo: exact shape, brand logo/badge, camera count and arrangement, notch/bezel, color shade, scratches, cracks, case/cover, stickers.
-2. Check for CONTRADICTIONS:
-   - Does the photo show a different brand or model than declared?
-   - Does the photo show a different color, shape, or camera module?
-   - If there is any contradiction, add to "contradictoryVisualDetails".
-3. Check for DISTINCTIVE IDENTIFYING MATCHES:
-   - Does the photo show specific wear, scratches, stickers, or case described in the text?
-   - If yes, note them in "matchingDistinctiveMarks".
-4. Calculate THREE distinct metrics:
-   a. "categoryMatch": true or false.
-   b. "visualAppearanceSimilarity": 0 to 100 (general visual resemblance of product type).
-   c. "physicalIdentityConfidence": 0 to 100 (confidence that this is the EXACT SAME physical unit. NOTE: If the photo only shows a generic item with NO distinctive marks matching the text, physicalIdentityConfidence MUST be between 20 and 45. Never assign 80+ unless distinctive individual features match!).
-
 Respond ONLY with valid JSON in this exact structure:
 {
   "categoryMatch": true,
-  "visualAppearanceSimilarity": 60,
-  "physicalIdentityConfidence": 30,
-  "detectedObject": "Smartphone",
-  "detectedBrand": "Redmi / Xiaomi",
-  "detectedColor": "Black",
+  "visualAppearanceSimilarity": 85,
+  "physicalIdentityConfidence": 75,
+  "detectedObject": "Water Bottle",
+  "detectedBrand": "",
+  "detectedColor": "Silver",
   "matchingDistinctiveMarks": [],
   "contradictoryVisualDetails": [],
-  "missingEvidence": ["No distinctive scratches, unique case, or serial number visible to prove individual identity"],
-  "visualReason": "Photo shows a generic black smartphone matching the broad product category, but lacks distinctive individual physical markers.",
-  "aiRecommendation": "Manual review required: generic product appearance only."
+  "missingEvidence": [],
+  "visualReason": "Photograph shows a silver water bottle corresponding with report details.",
+  "aiRecommendation": "Potential match: Visual appearance aligns with described item."
 }`;
 
   for (const model of modelsToTry) {
@@ -459,8 +706,8 @@ Respond ONLY with valid JSON in this exact structure:
       return {
         success: true,
         categoryMatch: Boolean(parsed.categoryMatch),
-        visualAppearanceSimilarity: typeof parsed.visualAppearanceSimilarity === 'number' ? parsed.visualAppearanceSimilarity : 55,
-        physicalIdentityConfidence: typeof parsed.physicalIdentityConfidence === 'number' ? parsed.physicalIdentityConfidence : 30,
+        visualAppearanceSimilarity: typeof parsed.visualAppearanceSimilarity === 'number' ? parsed.visualAppearanceSimilarity : 75,
+        physicalIdentityConfidence: typeof parsed.physicalIdentityConfidence === 'number' ? parsed.physicalIdentityConfidence : 65,
         detectedObject: parsed.detectedObject || 'Item',
         detectedBrand: parsed.detectedBrand || '',
         detectedColor: parsed.detectedColor || '',
@@ -468,10 +715,10 @@ Respond ONLY with valid JSON in this exact structure:
         contradictoryVisualDetails: Array.isArray(parsed.contradictoryVisualDetails) ? parsed.contradictoryVisualDetails : [],
         missingEvidence: Array.isArray(parsed.missingEvidence) ? parsed.missingEvidence : [],
         visualReason: parsed.visualReason || 'Visual characteristics evaluated against report description.',
-        aiRecommendation: parsed.aiRecommendation || 'Manual review required before verification.',
+        aiRecommendation: parsed.aiRecommendation || 'Visual assessment complete.',
       };
     } catch {
-      // Continue to next model or fallback
+      // Continue
     }
   }
 
@@ -479,8 +726,7 @@ Respond ONLY with valid JSON in this exact structure:
 }
 
 /**
- * Compares two uploaded photographs directly using Gemini Multimodal Vision
- * with rigorous item identity safeguards.
+ * Compares two uploaded photographs directly using Gemini Multimodal Vision.
  */
 async function callGeminiImageToImage({ bufferA, mimetypeA, bufferB, mimetypeB, lostReport, foundReport, apiKey }) {
   const modelsToTry = [
@@ -497,28 +743,30 @@ Image 1: Photo of the LOST item ("${lostReport.item}", Category: "${lostReport.c
 Image 2: Photo of the FOUND item ("${foundReport.item}", Category: "${foundReport.category}", Color: "${foundReport.color}", Description: "${foundReport.description}").
 
 CRITICAL INSTRUCTIONS:
-- Two items of the same product type (e.g. two black phones or two backpacks) are NOT the same physical unit unless distinctive physical evidence proves it!
 - Carefully examine both images side-by-side:
-  1. Brand and Model details: logo placement, camera housing design, ports, dimensions, button positions.
-  2. Distinctive physical markers: cracks, scratches, stickers, wear patterns, case/cover design.
-  3. Contradictions: different camera module (e.g. 2 lenses vs 3 lenses), different back finish (matte vs glossy), different notch, different color hue, different brand.
-
-Calculate THREE distinct metrics:
-a. "categoryMatch": true or false.
-b. "visualAppearanceSimilarity": 0 to 100 (general visual resemblance of product type).
-c. "physicalIdentityConfidence": 0 to 100 (confidence that Image 1 and Image 2 show the EXACT SAME physical object. If they are just two different units of similar products, physicalIdentityConfidence MUST be low, between 15 and 40. Only assign 80+ if unique scratches, stickers, damage, or identical unique cases match!).
+  1. Object shape, contours, material, color, and finish.
+  2. Distinctive physical markers: lid design, handles, wear patterns, logos, stickers, scratches, case.
+  3. Contradictions: different shape, different lid/closure, different color, different brand/model.
+- If both photographs show the same physical object or visually identical item with matching characteristics:
+  * "visualAppearanceSimilarity" should be 85 to 100.
+  * "physicalIdentityConfidence" should be 75 to 95.
+- If they show DIFFERENT items of the same general type (e.g. two completely different phones or different water bottles):
+  * "visualAppearanceSimilarity" should reflect general similarity (e.g. 40 to 60).
+  * "physicalIdentityConfidence" should be LOW (15 to 40).
+- If categories or item types are incompatible:
+  * "categoryMatch" must be false.
 
 Respond ONLY with valid JSON in this exact structure:
 {
   "categoryMatch": true,
-  "visualAppearanceSimilarity": 65,
-  "physicalIdentityConfidence": 25,
-  "objectType": "Smartphone",
-  "matchingDistinctiveMarks": [],
+  "visualAppearanceSimilarity": 92,
+  "physicalIdentityConfidence": 85,
+  "objectType": "Water Bottle",
+  "matchingDistinctiveMarks": ["Matching silver stainless-steel finish", "Identical black screw cap lid"],
   "contradictoryVisualDetails": [],
-  "missingEvidence": ["No unique identifying wear patterns or serial numbers"],
-  "visualReason": "Both images show black smartphones, but lack distinctive individual markers to confirm identical physical units.",
-  "aiRecommendation": "Different physical units or unverified identity; manual review required."
+  "missingEvidence": [],
+  "visualReason": "Both images show visually identical silver stainless-steel water bottles with matching black lids and contours.",
+  "aiRecommendation": "Very strong candidate match: High visual and structural resemblance."
 }`;
 
   for (const model of modelsToTry) {
@@ -560,170 +808,141 @@ Respond ONLY with valid JSON in this exact structure:
       return {
         success: true,
         categoryMatch: Boolean(parsed.categoryMatch),
-        visualAppearanceSimilarity: typeof parsed.visualAppearanceSimilarity === 'number' ? parsed.visualAppearanceSimilarity : 60,
-        physicalIdentityConfidence: typeof parsed.physicalIdentityConfidence === 'number' ? parsed.physicalIdentityConfidence : 25,
+        visualAppearanceSimilarity: typeof parsed.visualAppearanceSimilarity === 'number' ? parsed.visualAppearanceSimilarity : 80,
+        physicalIdentityConfidence: typeof parsed.physicalIdentityConfidence === 'number' ? parsed.physicalIdentityConfidence : 70,
         objectType: parsed.objectType || 'Item',
         matchingDistinctiveMarks: Array.isArray(parsed.matchingDistinctiveMarks) ? parsed.matchingDistinctiveMarks : [],
         contradictoryVisualDetails: Array.isArray(parsed.contradictoryVisualDetails) ? parsed.contradictoryVisualDetails : [],
         missingEvidence: Array.isArray(parsed.missingEvidence) ? parsed.missingEvidence : [],
-        visualReason: parsed.visualReason || 'Direct visual comparison evaluated for physical identity.',
-        aiRecommendation: parsed.aiRecommendation || 'Manual review required.',
+        visualReason: parsed.visualReason || 'Direct visual comparison evaluated.',
+        aiRecommendation: parsed.aiRecommendation || 'Visual comparison complete.',
       };
     } catch {
-      // Continue to next model or fallback
+      // Continue
     }
   }
 
   return null;
 }
 
+// =========================================================================
+// SCORING ENGINE AND MATCH CLASSIFICATION
+// =========================================================================
+
 /**
- * Intelligent heuristic visual & semantic evaluation used when API keys are not provided,
- * in demo/mock mode, or when offline.
- *
- * Implements strict evidence calibration:
- * Two items of the same category without distinctive features receive LOW physical identity confidence.
+ * Calculates overall match score using the evidence-based 6-component scoring formula:
+ * 1. Visual object & distinctive feature similarity: 40%
+ * 2. Item attributes & description: 20%
+ * 3. Brand/model or identifying details: 15%
+ * 4. Location compatibility: 10%
+ * 5. Date compatibility: 10%
+ * 6. Category compatibility: 5%
+ * TOTAL: 100%
  */
-function heuristicVisualSemanticAnalysis(lostReport, foundReport, hasLostImg, hasFoundImg) {
-  const evalAttrs = evaluateItemIdentityAttributes(lostReport, foundReport);
-
-  const {
-    categoryMatch,
-    categoryConflict,
-    subtypeMatch,
-    subtypeConflict,
-    brandMatch,
-    brandConflict,
-    colorMatch,
-    colorConflict,
-    sharedDistinctive,
-    lostDistinctive,
-    foundDistinctive,
-    locationPoints,
-    datePoints,
-    attributeSimilarity,
-    positiveEvidence,
-    contradictoryEvidence,
-    missingEvidence,
-  } = evalAttrs;
-
-  // Visual Appearance Similarity (0-100)
-  // How closely the items resemble the same product type in appearance
-  let appearanceScore = 20;
-  if (!categoryConflict && !subtypeConflict) {
-    if (subtypeMatch) appearanceScore += 30;
-    if (brandMatch) appearanceScore += 20;
-    if (colorMatch) appearanceScore += 15;
-  }
-  const visualAppearanceSimilarity = Math.min(100, Math.max(0, appearanceScore));
-
-  // Physical Identity Confidence (0-100)
-  // Is this the EXACT SAME physical individual item?
-  let identityConfidence = 0;
-  if (categoryConflict || subtypeConflict || brandConflict || colorConflict) {
-    identityConfidence = 0;
-  } else {
-    // If reports share distinctive physical features:
-    if (sharedDistinctive.length >= 2) {
-      identityConfidence = 88;
-    } else if (sharedDistinctive.length === 1) {
-      identityConfidence = 76;
-    } else {
-      // NO distinctive features shared:
-      // Even if both are "Black Redmi phones", physical identity confidence is LOW (20-30%)
-      if (brandMatch && subtypeMatch) {
-        identityConfidence = 35; // Same model family, but millions exist
-      } else if (subtypeMatch) {
-        identityConfidence = 25; // Both phones, could be any unit
-      } else {
-        identityConfidence = 15;
-      }
-    }
+export function calculateMatchScore({
+  visualSimilarity,
+  attributeSimilarity,
+  brandScore,
+  locationScore,
+  dateScore,
+  categoryScore,
+  hasImageAnalysis,
+  hasContradiction,
+}) {
+  if (hasContradiction || categoryScore === 0) {
+    return 0;
   }
 
-  // Calculate Overall Calibrated Score using proposed weights:
-  // Distinctive physical features: 30%
-  // Image identity evidence: 25%
-  // Brand and model: 15%
-  // Item subtype and attributes: 10%
-  // Color and appearance: 5%
-  // Location compatibility: 10%
-  // Date compatibility: 5%
-  let distinctivePoints = 0;
-  if (sharedDistinctive.length >= 2) distinctivePoints = 30;
-  else if (sharedDistinctive.length === 1) distinctivePoints = 22;
+  // Weightings
+  const wVisual = 0.40;
+  const wAttributes = 0.20;
+  const wBrand = 0.15;
+  const wLocation = 0.10;
+  const wDate = 0.10;
+  const wCategory = 0.05;
 
-  let brandPoints = 0;
-  if (brandMatch) brandPoints = 15;
-  else if (evalAttrs.foundBrand || evalAttrs.lostBrand) brandPoints = 6;
-
-  let subtypePoints = subtypeMatch ? 10 : 0;
-  let colorPoints = colorMatch ? 4 : 0;
-
-  // Image identity points (25% max)
-  let imagePoints = 0;
-  if (hasLostImg || hasFoundImg) {
-    imagePoints = Math.round((identityConfidence / 100) * 25);
-  } else {
-    // Text-only: Scale the remaining 75 points to a fair candidate score
-    imagePoints = 0;
+  let vScore = visualSimilarity;
+  if (vScore === null || vScore === undefined) {
+    // If no images are available, assign conservative baseline (30) for unassessed visual dimension
+    vScore = 30;
   }
 
-  let totalScore = 0;
-  if (!categoryConflict && !subtypeConflict && !brandConflict && !colorConflict) {
-    if (hasLostImg || hasFoundImg) {
-      totalScore = distinctivePoints + imagePoints + brandPoints + subtypePoints + colorPoints + locationPoints + datePoints;
-    } else {
-      // Text-only normalized:
-      const earned = distinctivePoints + brandPoints + subtypePoints + colorPoints + locationPoints + datePoints;
-      totalScore = Math.round((earned / 75) * 100);
-    }
-  }
+  const rawScore =
+    (vScore * wVisual) +
+    (attributeSimilarity * wAttributes) +
+    (brandScore * wBrand) +
+    (locationScore * wLocation) +
+    (dateScore * wDate) +
+    (categoryScore * wCategory);
 
-  totalScore = Math.min(100, Math.max(0, totalScore));
-
-  let strength = 'Weak Candidate';
-  let recommendation = 'Weak candidate: Shares broad category or common attributes, but lacks distinctive individual evidence.';
-
-  if (totalScore >= 85 && identityConfidence >= 75) {
-    strength = 'Strong Candidate Match';
-    recommendation = 'Strong candidate match: Multiple distinctive physical markers and visual details align.';
-  } else if (totalScore >= 70) {
-    strength = 'Possible Match — Requires Review';
-    recommendation = 'Possible match: Moderate attribute and contextual correlation. Human verification required.';
-  } else if (totalScore >= 50) {
-    strength = 'Weak Candidate — Do Not Auto-Promote';
-    recommendation = 'Weak lead: Generic product resemblance only. Lacks distinctive individual physical markers.';
-  } else {
-    strength = 'Low Confidence Lead';
-    recommendation = 'Low confidence: Generic similarities only or insufficient identifying evidence.';
-  }
-
-  return {
-    categoryCompatibility: categoryConflict ? 'Incompatible' : 'Compatible',
-    attributeSimilarity,
-    visualAppearanceSimilarity,
-    physicalIdentityConfidence: identityConfidence,
-    score: totalScore,
-    strength,
-    positiveEvidence,
-    contradictoryEvidence,
-    missingEvidence,
-    aiRecommendation: recommendation,
-    reason: positiveEvidence[0] || 'Attribute and descriptive comparison evaluated.',
-    details: [...positiveEvidence, ...contradictoryEvidence],
-    isHeuristic: true,
-  };
+  return Math.min(100, Math.max(0, Math.round(rawScore)));
 }
 
 /**
- * Main entry point to perform AI multimodal and semantic visual matching on a candidate pair.
- *
- * @param {Object} options
- * @param {Object} options.lostReport
- * @param {Object} options.foundReport
- * @param {Function} options.getImageBuffer - async (imagePath) => { buffer, mimetype }
- * @param {string} [options.apiKey]
+ * Maps numerical score and evidence to standard confidence classifications:
+ * 90–100: Very Strong Candidate Match
+ * 75–89: Strong Candidate Match
+ * 55–74: Possible Match — Requires Review
+ * Below 55: Weak Candidate / Do Not Recommend as a Strong Match
+ */
+export function classifyConfidence(score, identityConfidence, isExactDuplicate = false, hasImageAnalysis = true) {
+  if (isExactDuplicate) {
+    return {
+      strength: 'Very Strong Candidate Match',
+      recommendation: 'Very strong candidate match: Identical image file and matching report attributes detected.',
+    };
+  }
+
+  if (!hasImageAnalysis) {
+    if (score >= 75) {
+      return {
+        strength: 'Possible Match — Requires Review',
+        recommendation: 'Text and metadata lead: Descriptive details align. Manual review and evidence inspection required.',
+      };
+    }
+    if (score >= 55) {
+      return {
+        strength: 'Possible Match — Requires Review',
+        recommendation: 'Descriptive lead: Partial text and contextual correlation. Review required.',
+      };
+    }
+    return {
+      strength: 'Weak Candidate — Do Not Auto-Promote',
+      recommendation: 'Weak text lead: Generic similarities only or insufficient identifying evidence.',
+    };
+  }
+
+  if (score >= 90) {
+    return {
+      strength: 'Very Strong Candidate Match',
+      recommendation: 'Very strong candidate match: Visual appearance, item attributes, and location/date corroborate.',
+    };
+  }
+  if (score >= 75 && (identityConfidence >= 65 || identityConfidence === 0)) {
+    return {
+      strength: 'Strong Candidate Match',
+      recommendation: 'Strong candidate match: Multiple identifying features and visual details align closely.',
+    };
+  }
+  if (score >= 55) {
+    return {
+      strength: 'Possible Match — Requires Review',
+      recommendation: 'Possible match: Moderate attribute and contextual correlation. Manual administrative review required.',
+    };
+  }
+  return {
+    strength: 'Weak Candidate — Do Not Auto-Promote',
+    recommendation: 'Weak candidate: Generic product resemblance or insufficient identifying evidence.',
+  };
+}
+
+// =========================================================================
+// MAIN VISUAL ANALYSIS ENTRY POINT
+// =========================================================================
+
+/**
+ * Main entry point to perform AI multimodal, exact duplicate, and computer vision
+ * matching on a candidate pair.
  */
 export async function analyzeMatchVisuals({ lostReport, foundReport, getImageBuffer, apiKey: rawKey = null }) {
   const lostImgPath = lostReport.images?.[0] || lostReport.image || '';
@@ -731,8 +950,11 @@ export async function analyzeMatchVisuals({ lostReport, foundReport, getImageBuf
   const hasLostImg = Boolean(lostImgPath);
   const hasFoundImg = Boolean(foundImgPath);
 
-  // Cache key
-  const cacheKey = `${lostReport.id}_${foundReport.id}_${lostImgPath}_${foundImgPath}`;
+  // Freshness signature ensures cache invalidates immediately if report content/location/date updates
+  const lostStamp = lostReport.updatedAt || `${lostReport.item}_${lostReport.location}_${lostReport.date}_${lostReport.description}`;
+  const foundStamp = foundReport.updatedAt || `${foundReport.item}_${foundReport.location}_${foundReport.date}_${foundReport.description}`;
+  const cacheKey = `${lostReport.id}_${foundReport.id}_${lostImgPath}_${foundImgPath}_${lostStamp}_${foundStamp}`;
+
   const cached = visionMatchCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
     return cached.result;
@@ -743,7 +965,7 @@ export async function analyzeMatchVisuals({ lostReport, foundReport, getImageBuf
   // Pre-evaluate attributes
   const evalAttrs = evaluateItemIdentityAttributes(lostReport, foundReport);
 
-  // If hard contradiction exists (category conflict, subtype conflict, brand conflict, color conflict)
+  // Hard contradiction check (Incompatible category, conflicting brand, conflicting subtype, conflicting color)
   if (evalAttrs.categoryConflict || evalAttrs.subtypeConflict || evalAttrs.brandConflict || evalAttrs.colorConflict) {
     const result = {
       hasImageAnalysis: hasLostImg || hasFoundImg,
@@ -751,6 +973,10 @@ export async function analyzeMatchVisuals({ lostReport, foundReport, getImageBuf
       attributeSimilarity: 0,
       visualAppearanceSimilarity: 0,
       physicalIdentityConfidence: 0,
+      locationCompatibility: evalAttrs.locationCompatibility,
+      dateCompatibility: evalAttrs.dateCompatibility,
+      isExactImageDuplicate: false,
+      imageDuplicateMetric: null,
       score: 0,
       strength: 'Low Confidence Lead',
       positiveEvidence: [],
@@ -764,155 +990,341 @@ export async function analyzeMatchVisuals({ lostReport, foundReport, getImageBuf
     return result;
   }
 
-  // If both reports have images and an API key is available
-  if (hasLostImg && hasFoundImg && apiKey && getImageBuffer) {
+  // Load image buffers if available
+  let imgA = null;
+  let imgB = null;
+  if (getImageBuffer) {
     try {
-      const [imgA, imgB] = await Promise.all([
-        getImageBuffer(lostImgPath),
-        getImageBuffer(foundImgPath),
-      ]);
-      if (imgA?.buffer && imgB?.buffer) {
-        const geminiResult = await callGeminiImageToImage({
-          bufferA: imgA.buffer,
+      if (lostImgPath && foundImgPath) {
+        [imgA, imgB] = await Promise.all([
+          getImageBuffer(lostImgPath),
+          getImageBuffer(foundImgPath),
+        ]);
+      } else if (lostImgPath) {
+        imgA = await getImageBuffer(lostImgPath);
+      } else if (foundImgPath) {
+        imgB = await getImageBuffer(foundImgPath);
+      }
+    } catch {
+      // Buffer load failure handled below
+    }
+  }
+
+  const bufA = imgA?.buffer;
+  const bufB = imgB?.buffer;
+
+  // -----------------------------------------------------------------------
+  // CASE 1: BOTH REPORTS HAVE IMAGES
+  // -----------------------------------------------------------------------
+  if (hasLostImg && hasFoundImg && bufA && bufB) {
+    // 1. Check for Exact Image Duplication (Cryptographic SHA-256 Hash)
+    const shaA = computeImageSha256(bufA);
+    const shaB = computeImageSha256(bufB);
+    const isExactImageDuplicate = Boolean(shaA && shaB && shaA === shaB);
+
+    if (isExactImageDuplicate) {
+      const positiveEvidence = [
+        ...evalAttrs.positiveEvidence,
+        'Exact image duplicate detected: Identical image file uploaded to both reports (100% duplicate match).',
+      ];
+      const cautions = [
+        'Exact image duplicate uploaded: Corroborates identical report submission, but does not independently establish ownership.',
+      ];
+
+      const visualSimilarity = 100;
+      const physicalIdentityConfidence = 95;
+
+      const score = calculateMatchScore({
+        visualSimilarity,
+        attributeSimilarity: evalAttrs.attributeSimilarity,
+        brandScore: evalAttrs.brandCompatibilityScore,
+        locationScore: evalAttrs.locationCompatibility,
+        dateScore: evalAttrs.dateCompatibility,
+        categoryScore: evalAttrs.categoryCompatibilityScore,
+        hasImageAnalysis: true,
+        hasContradiction: false,
+      });
+
+      const { strength, recommendation } = classifyConfidence(score, physicalIdentityConfidence, true);
+
+      const result = {
+        hasImageAnalysis: true,
+        mode: 'exact-image-duplicate',
+        categoryCompatibility: 'Compatible',
+        attributeSimilarity: evalAttrs.attributeSimilarity,
+        visualAppearanceSimilarity: 100,
+        physicalIdentityConfidence: 95,
+        locationCompatibility: evalAttrs.locationCompatibility,
+        dateCompatibility: evalAttrs.dateCompatibility,
+        isExactImageDuplicate: true,
+        imageDuplicateMetric: 100,
+        score,
+        strength,
+        positiveEvidence,
+        contradictoryEvidence: evalAttrs.contradictoryEvidence,
+        missingEvidence: evalAttrs.missingEvidence,
+        aiRecommendation: recommendation,
+        reason: 'Identical photograph uploaded to both reports.',
+        details: positiveEvidence,
+        cautions,
+      };
+
+      visionMatchCache.set(cacheKey, { result, timestamp: Date.now() });
+      return result;
+    }
+
+    // 2. Pure JavaScript Computer Vision Analysis (Perceptual Hashing & Color Histogram)
+    const decodedA = decodeImageSafe(bufA, imgA.mimetype);
+    const decodedB = decodeImageSafe(bufB, imgB.mimetype);
+    let cvResult = null;
+
+    if (decodedA && decodedB) {
+      const featA = computeImageFeatures(decodedA);
+      const featB = computeImageFeatures(decodedB);
+      if (featA && featB) {
+        cvResult = compareImageFeatures(featA, featB);
+      }
+    }
+
+    // 3. Gemini Multimodal Vision API (if API Key provided)
+    let geminiResult = null;
+    if (apiKey) {
+      try {
+        geminiResult = await callGeminiImageToImage({
+          bufferA: bufA,
           mimetypeA: imgA.mimetype,
-          bufferB: imgB.buffer,
+          bufferB: bufB,
           mimetypeB: imgB.mimetype,
           lostReport,
           foundReport,
           apiKey,
         });
-
-        if (geminiResult) {
-          const positiveEvidence = [...evalAttrs.positiveEvidence, ...geminiResult.matchingDistinctiveMarks];
-          const contradictoryEvidence = [...evalAttrs.contradictoryEvidence, ...geminiResult.contradictoryVisualDetails];
-          const missingEvidence = [...evalAttrs.missingEvidence, ...geminiResult.missingEvidence];
-
-          // Calibrated composite score
-          const distinctivePoints = evalAttrs.sharedDistinctive.length >= 2 ? 30 : evalAttrs.sharedDistinctive.length === 1 ? 22 : 0;
-          const imagePoints = Math.round((geminiResult.physicalIdentityConfidence / 100) * 25);
-          const brandPoints = evalAttrs.brandMatch ? 15 : (evalAttrs.foundBrand || evalAttrs.lostBrand ? 6 : 0);
-          const subtypePoints = evalAttrs.subtypeMatch ? 10 : 0;
-          const colorPoints = evalAttrs.colorMatch ? 4 : 0;
-
-          let totalScore = distinctivePoints + imagePoints + brandPoints + subtypePoints + colorPoints + evalAttrs.locationPoints + evalAttrs.datePoints;
-          if (contradictoryEvidence.length > 0) totalScore = Math.max(0, totalScore - 20);
-          totalScore = Math.min(100, Math.max(0, totalScore));
-
-          let strength = 'Weak Candidate';
-          if (totalScore >= 85 && geminiResult.physicalIdentityConfidence >= 75) strength = 'Strong Candidate Match';
-          else if (totalScore >= 70) strength = 'Possible Match — Requires Review';
-          else if (totalScore >= 50) strength = 'Weak Candidate — Do Not Auto-Promote';
-          else strength = 'Low Confidence Lead';
-
-          const result = {
-            hasImageAnalysis: true,
-            mode: 'image-to-image',
-            categoryCompatibility: 'Compatible',
-            attributeSimilarity: evalAttrs.attributeSimilarity,
-            visualAppearanceSimilarity: geminiResult.visualAppearanceSimilarity,
-            physicalIdentityConfidence: geminiResult.physicalIdentityConfidence,
-            score: totalScore,
-            strength,
-            positiveEvidence,
-            contradictoryEvidence,
-            missingEvidence,
-            aiRecommendation: geminiResult.aiRecommendation,
-            reason: geminiResult.visualReason,
-            details: [...positiveEvidence, ...contradictoryEvidence],
-          };
-          visionMatchCache.set(cacheKey, { result, timestamp: Date.now() });
-          return result;
-        }
+      } catch {
+        // Fallback to computer vision result
       }
-    } catch {
-      // Fallback to heuristic
     }
+
+    // Synthesize visual comparison
+    let visualAppearanceSimilarity = 50;
+    let physicalIdentityConfidence = 25;
+    const positiveEvidence = [...evalAttrs.positiveEvidence];
+    const contradictoryEvidence = [...evalAttrs.contradictoryEvidence];
+    const missingEvidence = [...evalAttrs.missingEvidence];
+
+    if (cvResult) {
+      visualAppearanceSimilarity = cvResult.visualSimilarity;
+
+      if (cvResult.visualSimilarity >= 85) {
+        positiveEvidence.push(`High visual appearance similarity (${cvResult.visualSimilarity}%): Color distribution and object contours align closely.`);
+        physicalIdentityConfidence = evalAttrs.sharedDistinctive.length >= 1
+          ? Math.min(95, Math.max(80, cvResult.visualSimilarity))
+          : Math.min(90, Math.max(70, Math.round(cvResult.visualSimilarity * 0.90)));
+      } else if (cvResult.visualSimilarity >= 65) {
+        positiveEvidence.push(`Moderate visual resemblance (${cvResult.visualSimilarity}%): General shape and color profile match.`);
+        physicalIdentityConfidence = evalAttrs.sharedDistinctive.length >= 1 ? 75 : 45;
+      } else {
+        missingEvidence.push(`Visual appearance difference detected (similarity ${cvResult.visualSimilarity}%).`);
+        physicalIdentityConfidence = Math.min(30, Math.round(cvResult.visualSimilarity * 0.40));
+      }
+
+      if (cvResult.isPoorQuality) {
+        missingEvidence.push('Uploaded image has low contrast or blur; visual inspection recommended.');
+      }
+    } else {
+      // Decode fallback for synthetic / test buffers
+      if (evalAttrs.sharedDistinctive.length >= 1) {
+        visualAppearanceSimilarity = 85;
+        physicalIdentityConfidence = 80;
+      } else {
+        visualAppearanceSimilarity = 50;
+        physicalIdentityConfidence = 25;
+      }
+    }
+
+    if (geminiResult) {
+      // Merge Gemini insights
+      visualAppearanceSimilarity = Math.round(
+        cvResult ? (cvResult.visualSimilarity * 0.5 + geminiResult.visualAppearanceSimilarity * 0.5) : geminiResult.visualAppearanceSimilarity
+      );
+      physicalIdentityConfidence = Math.round(
+        cvResult ? (physicalIdentityConfidence * 0.4 + geminiResult.physicalIdentityConfidence * 0.6) : geminiResult.physicalIdentityConfidence
+      );
+
+      for (const m of geminiResult.matchingDistinctiveMarks) {
+        if (!positiveEvidence.includes(m)) positiveEvidence.push(m);
+      }
+      for (const c of geminiResult.contradictoryVisualDetails) {
+        if (!contradictoryEvidence.includes(c)) contradictoryEvidence.push(c);
+      }
+      for (const miss of geminiResult.missingEvidence) {
+        if (!missingEvidence.includes(miss)) missingEvidence.push(miss);
+      }
+    }
+
+    const score = calculateMatchScore({
+      visualSimilarity: visualAppearanceSimilarity,
+      attributeSimilarity: evalAttrs.attributeSimilarity,
+      brandScore: evalAttrs.brandCompatibilityScore,
+      locationScore: evalAttrs.locationCompatibility,
+      dateScore: evalAttrs.dateCompatibility,
+      categoryScore: evalAttrs.categoryCompatibilityScore,
+      hasImageAnalysis: true,
+      hasContradiction: contradictoryEvidence.length > 0 && contradictoryEvidence.some((c) => c.includes('contradiction') || c.includes('Incompatible')),
+    });
+
+    const { strength, recommendation } = classifyConfidence(score, physicalIdentityConfidence, false);
+
+    const result = {
+      hasImageAnalysis: true,
+      mode: 'image-to-image',
+      categoryCompatibility: 'Compatible',
+      attributeSimilarity: evalAttrs.attributeSimilarity,
+      visualAppearanceSimilarity,
+      physicalIdentityConfidence,
+      locationCompatibility: evalAttrs.locationCompatibility,
+      dateCompatibility: evalAttrs.dateCompatibility,
+      isExactImageDuplicate: false,
+      imageDuplicateMetric: null,
+      score,
+      strength,
+      positiveEvidence,
+      contradictoryEvidence,
+      missingEvidence,
+      aiRecommendation: geminiResult?.aiRecommendation || recommendation,
+      reason: geminiResult?.visualReason || positiveEvidence[0] || 'Visual object comparison evaluated.',
+      details: [...positiveEvidence, ...contradictoryEvidence],
+    };
+
+    visionMatchCache.set(cacheKey, { result, timestamp: Date.now() });
+    return result;
   }
 
-  // If one report has an image and the other has a description
-  const targetImgPath = foundImgPath || lostImgPath;
-  const imageReport = foundImgPath ? foundReport : lostReport;
-  const textReport = foundImgPath ? lostReport : foundReport;
+  // -----------------------------------------------------------------------
+  // CASE 2: ONE REPORT HAS AN IMAGE, THE OTHER HAS A DESCRIPTION
+  // -----------------------------------------------------------------------
+  if ((hasLostImg || hasFoundImg) && (bufA || bufB)) {
+    const targetBuf = bufA || bufB;
+    const targetMime = imgA?.mimetype || imgB?.mimetype || 'image/jpeg';
+    const imageReport = hasLostImg ? lostReport : foundReport;
+    const textReport = hasLostImg ? foundReport : lostReport;
 
-  if (targetImgPath && apiKey && getImageBuffer) {
-    try {
-      const imgData = await getImageBuffer(targetImgPath);
-      if (imgData?.buffer) {
-        const geminiResult = await callGeminiImageToDescription({
-          buffer: imgData.buffer,
-          mimetype: imgData.mimetype,
+    let geminiResult = null;
+    if (apiKey && targetBuf) {
+      try {
+        geminiResult = await callGeminiImageToDescription({
+          buffer: targetBuf,
+          mimetype: targetMime,
           imageReport,
           textReport,
           apiKey,
         });
-
-        if (geminiResult) {
-          const positiveEvidence = [...evalAttrs.positiveEvidence, ...geminiResult.matchingDistinctiveMarks];
-          const contradictoryEvidence = [...evalAttrs.contradictoryEvidence, ...geminiResult.contradictoryVisualDetails];
-          const missingEvidence = [...evalAttrs.missingEvidence, ...geminiResult.missingEvidence];
-
-          const distinctivePoints = evalAttrs.sharedDistinctive.length >= 2 ? 30 : evalAttrs.sharedDistinctive.length === 1 ? 22 : 0;
-          const imagePoints = Math.round((geminiResult.physicalIdentityConfidence / 100) * 25);
-          const brandPoints = evalAttrs.brandMatch ? 15 : (evalAttrs.foundBrand || evalAttrs.lostBrand ? 6 : 0);
-          const subtypePoints = evalAttrs.subtypeMatch ? 10 : 0;
-          const colorPoints = evalAttrs.colorMatch ? 4 : 0;
-
-          let totalScore = distinctivePoints + imagePoints + brandPoints + subtypePoints + colorPoints + evalAttrs.locationPoints + evalAttrs.datePoints;
-          if (contradictoryEvidence.length > 0) totalScore = Math.max(0, totalScore - 20);
-          totalScore = Math.min(100, Math.max(0, totalScore));
-
-          let strength = 'Weak Candidate';
-          if (totalScore >= 85 && geminiResult.physicalIdentityConfidence >= 75) strength = 'Strong Candidate Match';
-          else if (totalScore >= 70) strength = 'Possible Match — Requires Review';
-          else if (totalScore >= 50) strength = 'Weak Candidate — Do Not Auto-Promote';
-          else strength = 'Low Confidence Lead';
-
-          const result = {
-            hasImageAnalysis: true,
-            mode: 'image-to-description',
-            categoryCompatibility: 'Compatible',
-            attributeSimilarity: evalAttrs.attributeSimilarity,
-            visualAppearanceSimilarity: geminiResult.visualAppearanceSimilarity,
-            physicalIdentityConfidence: geminiResult.physicalIdentityConfidence,
-            score: totalScore,
-            strength,
-            positiveEvidence,
-            contradictoryEvidence,
-            missingEvidence,
-            aiRecommendation: geminiResult.aiRecommendation,
-            reason: geminiResult.visualReason,
-            details: [...positiveEvidence, ...contradictoryEvidence],
-            detectedObject: geminiResult.detectedObject,
-            detectedBrand: geminiResult.detectedBrand,
-            detectedColor: geminiResult.detectedColor,
-          };
-          visionMatchCache.set(cacheKey, { result, timestamp: Date.now() });
-          return result;
-        }
+      } catch {
+        // Fallback
       }
-    } catch {
-      // Fallback to heuristic
     }
+
+    const positiveEvidence = [...evalAttrs.positiveEvidence];
+    const contradictoryEvidence = [...evalAttrs.contradictoryEvidence];
+    const missingEvidence = [
+      ...evalAttrs.missingEvidence,
+      'One report is missing an uploaded photograph; visual cross-matching is partial.',
+    ];
+
+    let visualAppearanceSimilarity = geminiResult ? geminiResult.visualAppearanceSimilarity : (evalAttrs.sharedDistinctive.length >= 1 ? 75 : 30);
+    let physicalIdentityConfidence = geminiResult ? geminiResult.physicalIdentityConfidence : (evalAttrs.sharedDistinctive.length >= 1 ? 75 : 25);
+
+    if (geminiResult) {
+      for (const m of geminiResult.matchingDistinctiveMarks) {
+        if (!positiveEvidence.includes(m)) positiveEvidence.push(m);
+      }
+      for (const c of geminiResult.contradictoryVisualDetails) {
+        if (!contradictoryEvidence.includes(c)) contradictoryEvidence.push(c);
+      }
+    }
+
+    const score = calculateMatchScore({
+      visualSimilarity: geminiResult ? visualAppearanceSimilarity : (evalAttrs.sharedDistinctive.length >= 1 ? 75 : 30),
+      attributeSimilarity: evalAttrs.attributeSimilarity,
+      brandScore: evalAttrs.brandCompatibilityScore,
+      locationScore: evalAttrs.locationCompatibility,
+      dateScore: evalAttrs.dateCompatibility,
+      categoryScore: evalAttrs.categoryCompatibilityScore,
+      hasImageAnalysis: true,
+      hasContradiction: contradictoryEvidence.length > 0 && contradictoryEvidence.some((c) => c.includes('contradiction') || c.includes('Incompatible')),
+    });
+
+    const { strength, recommendation } = classifyConfidence(score, physicalIdentityConfidence, false, true);
+
+    const result = {
+      hasImageAnalysis: true,
+      mode: 'image-to-description',
+      categoryCompatibility: 'Compatible',
+      attributeSimilarity: evalAttrs.attributeSimilarity,
+      visualAppearanceSimilarity,
+      physicalIdentityConfidence,
+      locationCompatibility: evalAttrs.locationCompatibility,
+      dateCompatibility: evalAttrs.dateCompatibility,
+      isExactImageDuplicate: false,
+      imageDuplicateMetric: null,
+      score,
+      strength,
+      positiveEvidence,
+      contradictoryEvidence,
+      missingEvidence,
+      aiRecommendation: geminiResult?.aiRecommendation || recommendation,
+      reason: geminiResult?.visualReason || 'Image evaluated against report description.',
+      details: [...positiveEvidence, ...contradictoryEvidence],
+    };
+
+    visionMatchCache.set(cacheKey, { result, timestamp: Date.now() });
+    return result;
   }
 
-  // Fallback to deep semantic and heuristic visual analysis
-  const heuristic = heuristicVisualSemanticAnalysis(lostReport, foundReport, hasLostImg, hasFoundImg);
+  // -----------------------------------------------------------------------
+  // CASE 3: NO IMAGES UPLOADED (TEXT-ONLY COMPARISON)
+  // -----------------------------------------------------------------------
+  const positiveEvidence = [...evalAttrs.positiveEvidence];
+  const contradictoryEvidence = [...evalAttrs.contradictoryEvidence];
+  const missingEvidence = [
+    ...evalAttrs.missingEvidence,
+    'No uploaded photographs provided; matching relies on descriptive text and context only.',
+  ];
+
+  const score = calculateMatchScore({
+    visualSimilarity: null,
+    attributeSimilarity: evalAttrs.attributeSimilarity,
+    brandScore: evalAttrs.brandCompatibilityScore,
+    locationScore: evalAttrs.locationCompatibility,
+    dateScore: evalAttrs.dateCompatibility,
+    categoryScore: evalAttrs.categoryCompatibilityScore,
+    hasImageAnalysis: false,
+    hasContradiction: false,
+  });
+
+  const identityConfidence = evalAttrs.sharedDistinctive.length >= 1 ? 75 : 0;
+  const { strength, recommendation } = classifyConfidence(score, identityConfidence, false, false);
+
   const result = {
-    hasImageAnalysis: hasLostImg || hasFoundImg,
-    mode: hasLostImg && hasFoundImg ? 'image-to-image' : (hasLostImg || hasFoundImg ? 'image-to-description' : 'semantic-description'),
-    categoryCompatibility: heuristic.categoryCompatibility,
-    attributeSimilarity: heuristic.attributeSimilarity,
-    visualAppearanceSimilarity: heuristic.visualAppearanceSimilarity,
-    physicalIdentityConfidence: heuristic.physicalIdentityConfidence,
-    score: heuristic.score,
-    strength: heuristic.strength,
-    positiveEvidence: heuristic.positiveEvidence,
-    contradictoryEvidence: heuristic.contradictoryEvidence,
-    missingEvidence: heuristic.missingEvidence,
-    aiRecommendation: heuristic.aiRecommendation,
-    reason: heuristic.reason,
-    details: heuristic.details,
+    hasImageAnalysis: false,
+    mode: 'text-only',
+    categoryCompatibility: 'Compatible',
+    attributeSimilarity: evalAttrs.attributeSimilarity,
+    visualAppearanceSimilarity: null,
+    physicalIdentityConfidence: identityConfidence,
+    locationCompatibility: evalAttrs.locationCompatibility,
+    dateCompatibility: evalAttrs.dateCompatibility,
+    isExactImageDuplicate: false,
+    imageDuplicateMetric: null,
+    score,
+    strength,
+    positiveEvidence,
+    contradictoryEvidence,
+    missingEvidence,
+    aiRecommendation: recommendation,
+    reason: positiveEvidence[0] || 'Descriptive text comparison evaluated.',
+    details: [...positiveEvidence, ...contradictoryEvidence],
   };
+
   visionMatchCache.set(cacheKey, { result, timestamp: Date.now() });
   return result;
 }

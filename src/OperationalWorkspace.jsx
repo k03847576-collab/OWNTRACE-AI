@@ -731,9 +731,16 @@ export function OperationalMatches() {
             </div>
           </div>
 
+          {match.isExactImageDuplicate && (
+            <div style={{ margin: '6px 0', padding: '5px 10px', background: '#ecfdf5', borderRadius: '6px', border: '1px solid #a7f3d0', color: '#065f46', fontSize: '11px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Sparkles size={13} style={{ color: '#059669' }} />
+              <span>Exact image duplicate detected: 100% duplicate file match</span>
+            </div>
+          )}
+
           {/* Multi-Stage Metrics Breakdown */}
           {match.attributeSimilarity !== undefined && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '6px', margin: '8px 0', padding: '8px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0', fontSize: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(95px, 1fr))', gap: '6px', margin: '8px 0', padding: '8px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0', fontSize: '10px' }}>
               <div>
                 <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>CATEGORY</span>
                 <strong style={{ color: match.categoryCompatibility === 'Incompatible' ? '#b91c1c' : '#047857' }}>
@@ -753,6 +760,14 @@ export function OperationalMatches() {
                 <strong style={{ color: match.physicalIdentityConfidence >= 75 ? '#047857' : (match.physicalIdentityConfidence >= 50 ? '#d97706' : '#64748b') }}>
                   {typeof match.physicalIdentityConfidence === 'number' ? `${match.physicalIdentityConfidence}%` : 'Uncertain'}
                 </strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>LOCATION</span>
+                <strong>{typeof match.locationCompatibility === 'number' ? `${match.locationCompatibility}%` : 'Unspecified'}</strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>DATE</span>
+                <strong>{typeof match.dateCompatibility === 'number' ? `${match.dateCompatibility}%` : 'Unspecified'}</strong>
               </div>
             </div>
           )}

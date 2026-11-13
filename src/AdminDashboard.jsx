@@ -447,30 +447,48 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
             </div>
           </div>
           <div>
+            {match.isExactImageDuplicate && (
+              <div style={{ marginBottom: '8px', padding: '6px 12px', background: '#ecfdf5', borderRadius: '6px', border: '1px solid #a7f3d0', color: '#065f46', fontSize: '11px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Sparkles size={14} style={{ color: '#059669' }} />
+                <span>Exact image duplicate detected: Identical image file uploaded to both reports (100% duplicate match)</span>
+              </div>
+            )}
             {/* Multi-Stage Metrics Breakdown */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px', margin: '10px 0', padding: '10px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))', gap: '8px', margin: '10px 0', padding: '10px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
               <div>
-                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>CATEGORY COMPATIBILITY</small>
+                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>CATEGORY</small>
                 <strong style={{ color: match.categoryCompatibility === 'Incompatible' ? '#b91c1c' : '#047857', fontSize: '12px' }}>
                   {match.categoryCompatibility || 'Compatible'}
                 </strong>
               </div>
               <div>
-                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>ATTRIBUTE SIMILARITY</small>
+                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>ATTRIBUTES</small>
                 <strong style={{ fontSize: '12px', color: '#1e293b' }}>
-                  {typeof match.attributeSimilarity === 'number' ? `${match.attributeSimilarity}%` : 'N/A'}
+                  {typeof match.attributeSimilarity === 'number' ? `${match.attributeSimilarity}%` : 'Insufficient evidence'}
                 </strong>
               </div>
               <div>
                 <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>VISUAL APPEARANCE</small>
                 <strong style={{ fontSize: '12px', color: '#1e293b' }}>
-                  {typeof match.visualAppearanceSimilarity === 'number' ? `${match.visualAppearanceSimilarity}%` : 'Insufficient visual evidence'}
+                  {typeof match.visualAppearanceSimilarity === 'number' ? `${match.visualAppearanceSimilarity}%` : 'Insufficient evidence'}
                 </strong>
               </div>
               <div>
                 <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>PHYSICAL IDENTITY</small>
                 <strong style={{ fontSize: '12px', color: match.physicalIdentityConfidence >= 75 ? '#047857' : (match.physicalIdentityConfidence >= 50 ? '#d97706' : '#64748b') }}>
-                  {typeof match.physicalIdentityConfidence === 'number' ? `${match.physicalIdentityConfidence}%` : 'Uncertain'}
+                  {typeof match.physicalIdentityConfidence === 'number' ? `${match.physicalIdentityConfidence}%` : 'Insufficient evidence'}
+                </strong>
+              </div>
+              <div>
+                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>LOCATION</small>
+                <strong style={{ fontSize: '12px', color: '#1e293b' }}>
+                  {typeof match.locationCompatibility === 'number' ? `${match.locationCompatibility}%` : 'Unspecified'}
+                </strong>
+              </div>
+              <div>
+                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>DATE</small>
+                <strong style={{ fontSize: '12px', color: '#1e293b' }}>
+                  {typeof match.dateCompatibility === 'number' ? `${match.dateCompatibility}%` : 'Unspecified'}
                 </strong>
               </div>
             </div>
