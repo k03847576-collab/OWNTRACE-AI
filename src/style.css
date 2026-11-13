@@ -1847,6 +1847,44 @@ p {
   object-fit: cover !important;
 }
 
+.report-image-placeholder {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  height: 100% !important;
+  background: #f8fafc !important;
+  color: #64748b !important;
+  padding: 6px !important;
+  text-align: center !important;
+  border-radius: inherit !important;
+}
+
+.report-image-placeholder .category-glyph {
+  color: #64748b !important;
+  opacity: 0.85;
+}
+
+.report-image-caption {
+  display: block !important;
+  font-size: 8px !important;
+  font-weight: 600 !important;
+  color: #94a3b8 !important;
+  margin-top: 3px !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  max-width: 100% !important;
+}
+
+.match-chip-vision {
+  background: #ecfdf5 !important;
+  color: #047857 !important;
+  border-color: #a7f3d0 !important;
+  font-weight: 600 !important;
+}
+
 .report-meta-header {
   display: flex !important;
   align-items: center !important;

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
-  ArrowDownRight, ArrowRight, ArrowRightLeft, ArrowUpLeft, Bell, Check,
-  CheckCircle2, Clock, FileCheck2, FileText, HeartHandshake, ImageOff,
-  Inbox, LoaderCircle, MapPin, Pencil, Plus, Search, Shield, ShieldCheck,
-  Sparkles, TriangleAlert, X,
+  ArrowDownRight, ArrowRight, ArrowRightLeft, ArrowUpLeft, Bell, BookOpen, Check,
+  CheckCircle2, Clock, Eye, FileCheck2, FileText, HeartHandshake, ImageOff,
+  Inbox, Key, LoaderCircle, MapPin, Package, Pencil, Plus, Search, Shield, ShieldCheck,
+  ShoppingBag, Smartphone, Sparkles, TriangleAlert, Wallet, X,
 } from 'lucide-react';
 import { CATEGORY_ITEMS, COMMON_COLORS, getAppDateString, getAppMinLostDateString } from '../shared/item-categories.js';
 
@@ -41,6 +41,26 @@ function Status({ value }) {
   return <span className={`status status-${normalized}`}>{value}</span>;
 }
 
+export function CategoryItemGlyph({ category = '', size = 20 }) {
+  const cat = String(category || '').toLowerCase();
+  if (cat.includes('elect') || cat.includes('phone') || cat.includes('laptop')) {
+    return <Smartphone size={size} className="category-glyph" />;
+  }
+  if (cat.includes('bag') || cat.includes('pack')) {
+    return <ShoppingBag size={size} className="category-glyph" />;
+  }
+  if (cat.includes('wallet') || cat.includes('purse')) {
+    return <Wallet size={size} className="category-glyph" />;
+  }
+  if (cat.includes('key')) {
+    return <Key size={size} className="category-glyph" />;
+  }
+  if (cat.includes('book') || cat.includes('document')) {
+    return <BookOpen size={size} className="category-glyph" />;
+  }
+  return <Package size={size} className="category-glyph" />;
+}
+
 export function ReportImage({ report, className = '', allowImage = true }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -57,7 +77,7 @@ export function ReportImage({ report, className = '', allowImage = true }) {
     <div className={`report-image ${className}`.trim()} title={report?.item || 'Report item'}>
       {source && !failed
         ? <button className="image-preview-trigger" type="button" onClick={() => setPreviewOpen(true)} aria-label={`Open larger photo of ${report?.item || 'report item'}`}><img src={source} alt={report?.item || 'Report photo'} loading="lazy" onLoad={() => setLoaded(true)} onError={() => { setFailed(true); setLoaded(false); }}/>{!loaded && <span className="report-image-loading"><LoaderCircle className="spin" size={14}/></span>}</button>
-        : <span className="report-image-unavailable" title={source ? 'Photo could not be loaded' : 'No photo uploaded'}><ImageOff aria-label="No uploaded photo" size={18}/>{source ? <small>Unavailable</small> : null}</span>}
+        : <div className="report-image-placeholder" title={source ? 'Photo could not be loaded' : 'No photo uploaded'}><CategoryItemGlyph category={report?.category} size={20}/><span className="report-image-caption">{source ? 'Unavailable' : 'No photo uploaded'}</span></div>}
     </div>
     {previewOpen && source && <ImagePreviewDialog src={source} alt={`Photo for ${report?.item || 'report item'}`} onClose={() => setPreviewOpen(false)}/>}
   </>;
@@ -667,10 +687,22 @@ export function OperationalMatches() {
       {matches.map((match) => (
         <article key={match.id} className="panel operational-match-card">
           <header className="match-card-header">
-            <span className="match-chip"><Sparkles size={14}/> {match.label}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span className="match-chip"><Sparkles size={14}/> {match.label}</span>
+              {match.aiVisionBadge && (
+                <span className="match-chip" style={{ background: '#ecfdf5', color: '#047857', borderColor: '#a7f3d0' }}>
+                  <Eye size={13}/> {match.aiVisionBadge}
+                </span>
+              )}
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               {match.score ? <span className="match-id" style={{ fontWeight: 600 }}>{match.score}% MATCH</span> : null}
-              <strong className="match-strength" title="Rule-based lead strength">{match.strength || 'Possible lead'}</strong>
+              {match.hasImageAnalysis && match.visualScore ? (
+                <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '10px', background: '#ecfdf5', color: '#047857', fontWeight: 600 }}>
+                  Vision: {match.visualScore}%
+                </span>
+              ) : null}
+              <strong className="match-strength" title="Match lead strength">{match.strength || 'Possible lead'}</strong>
             </div>
           </header>
 
@@ -680,7 +712,7 @@ export function OperationalMatches() {
               <div className="pair-photo-wrap"><ReportImage report={match.lost} allowImage={true}/></div>
               <b>{match.lost.item}</b>
               <p>{match.lost.category}{match.lost.color ? ` · ${match.lost.color}` : ''}</p>
-              <small><MapPin size={12}/> {match.lost.location} · {shortDate(match.lost.date)}</small>
+              <small><MapPin size={12}/> {String(match.lost.location || '').replace(/Â·/g, '·')} · {shortDate(match.lost.date)}</small>
               {match.lost.status && <span className={`status status-${match.lost.status.toLowerCase().replaceAll(' ', '-')}`} style={{ marginTop: '4px', display: 'inline-block' }}>{match.lost.status}</span>}
             </div>
 
@@ -694,7 +726,7 @@ export function OperationalMatches() {
               <div className="pair-photo-wrap"><ReportImage report={match.found} allowImage={true}/></div>
               <b>{match.found.item}</b>
               <p>{match.found.category}{match.found.color ? ` · ${match.found.color}` : ''}</p>
-              <small><MapPin size={12}/> {match.found.location} · {shortDate(match.found.date)}</small>
+              <small><MapPin size={12}/> {String(match.found.location || '').replace(/Â·/g, '·')} · {shortDate(match.found.date)}</small>
               {match.found.status && <span className={`status status-${match.found.status.toLowerCase().replaceAll(' ', '-')}`} style={{ marginTop: '4px', display: 'inline-block' }}>{match.found.status}</span>}
             </div>
           </div>
@@ -702,9 +734,18 @@ export function OperationalMatches() {
           <div className="match-reasons-wrap">
             <span className="reasons-heading">What may align:</span>
             <div className="reasons-pills">
-              {(match.reasons || []).map((r, i) => (
-                <span key={i} className="reason-pill"><Check size={12}/> {r}</span>
-              ))}
+              {(match.reasons || []).map((r, i) => {
+                const isVision = r.includes('AI Vision') || r.includes('AI Visual') || r.includes('Visual');
+                return (
+                  <span
+                    key={i}
+                    className="reason-pill"
+                    style={isVision ? { background: '#ecfdf5', color: '#047857', borderColor: '#a7f3d0' } : {}}
+                  >
+                    {isVision ? <Eye size={12}/> : <Check size={12}/>} {r}
+                  </span>
+                );
+              })}
             </div>
           </div>
 
@@ -715,7 +756,7 @@ export function OperationalMatches() {
           <p className="operational-limitations">{match.limitations}</p>
 
           <footer className="match-card-footer">
-            <span className="found-meta"><MapPin size={14}/> Found in {match.found.location} · {shortDate(match.found.date)}</span>
+            <span className="found-meta"><MapPin size={14}/> Found in {String(match.found.location || '').replace(/Â·/g, '·')} · {shortDate(match.found.date)}</span>
             <button className="button button-dark button-small" type="button" onClick={() => { setClaim(match); setNote(''); }}>
               Request review <ArrowRight size={15}/>
             </button>

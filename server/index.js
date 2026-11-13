@@ -17,7 +17,7 @@ import { createJsonApplicationRepository } from './data/json-application-reposit
 import { createPostgresRepository } from './data/postgres-repository.js';
 import { createMongoApplicationRepository } from './data/mongodb-repository.js';
 import { findVerifiedUserFromToken, signUserToken } from './services/auth-tokens.js';
-import { buildMatches } from './services/matcher.js';
+import { buildMatches, enhanceMatchesWithAI } from './services/matcher.js';
 import { OWNERSHIP_REVIEW_STATUSES } from '../shared/ownership-verification.js';
 import { getAppDateString, getAppMinLostDateString } from '../shared/item-categories.js';
 import { validateImageWithAI, validatePhotoCategory, VALIDATION_MESSAGES } from './services/vision-validator.js';
@@ -167,6 +167,34 @@ if (persistence.mode === 'json' || persistence.mode === 'mongodb') {
     return res.status(404).json({ error: 'Image not found.' });
   }));
   app.use('/uploads', express.static(uploadsDir));
+}
+
+async function getImageBufferForReport(imagePath) {
+  if (!imagePath || typeof imagePath !== 'string') return null;
+  const safeFilename = path.basename(imagePath);
+  const filePath = path.resolve(uploadsDir, safeFilename);
+  const mimeMap = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
+  const ext = path.extname(safeFilename).toLowerCase();
+
+  if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+    try {
+      const buffer = fs.readFileSync(filePath);
+      const mimetype = mimeMap[ext] || detectImageMime(filePath) || 'image/jpeg';
+      return { buffer, mimetype };
+    } catch {}
+  }
+
+  if (persistence.mode === 'mongodb' && repository.getUpload) {
+    try {
+      const uploadDoc = await repository.getUpload(safeFilename);
+      if (uploadDoc && uploadDoc.data) {
+        const buffer = Buffer.isBuffer(uploadDoc.data) ? uploadDoc.data : Buffer.from(uploadDoc.data.buffer || uploadDoc.data);
+        const mimetype = uploadDoc.mimetype || mimeMap[ext] || 'image/jpeg';
+        return { buffer, mimetype };
+      }
+    } catch {}
+  }
+  return null;
 }
 
 app.get('/api/health', (_, res) => res.json({ ok: true, mode: demo ? 'demo' : 'configured', persistence: persistence.mode, matcher: 'heuristic' }));
@@ -678,7 +706,12 @@ app.patch('/api/admin/reports/:id/moderation', auth, role('admin'), asyncRoute(a
 }));
 app.get('/api/matches', auth, asyncRoute(async (req, res) => {
   const reports = await repository.listMatchReports(req.user);
-  return res.json({ matches: buildMatches(reports, req.user, { clean, publicReport }) });
+  const baseMatches = buildMatches(reports, req.user, { clean, publicReport });
+  const matches = await enhanceMatchesWithAI(baseMatches, {
+    getImageBuffer: getImageBufferForReport,
+    apiKey: process.env.GEMINI_API_KEY || process.env.AI_API_KEY,
+  });
+  return res.json({ matches });
 }));
 app.patch('/api/admin/matches/:id/status', auth, role('admin', 'staff'), asyncRoute(async (req, res) => {
   const { status } = req.body || {};
@@ -934,11 +967,16 @@ app.get('/api/admin/claims/:id/private-note', auth, role('admin'), asyncRoute(as
 app.get('/api/admin/overview', auth, role('admin'), asyncRoute(async (req, res) => {
   const overview = await repository.getAdminOverview(req.user);
   const reports = await repository.listMatchReports(req.user);
+  const baseMatches = buildMatches(reports, null, { clean, publicReport });
+  const matches = await enhanceMatchesWithAI(baseMatches, {
+    getImageBuffer: getImageBufferForReport,
+    apiKey: process.env.GEMINI_API_KEY || process.env.AI_API_KEY,
+  });
   return res.json({
     mode: 'demo',
     ...overview,
     users: overview.users.map(publicUser),
-    matches: buildMatches(reports, null, { clean, publicReport }),
+    matches,
   });
 }));
 app.patch('/api/admin/users/:id', auth, role('admin'), asyncRoute(async (req, res) => {

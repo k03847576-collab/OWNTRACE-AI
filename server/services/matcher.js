@@ -1,3 +1,10 @@
+import {
+  detectCanonicalSubtype,
+  extractBrands,
+  extractPhysicalFeatures,
+  analyzeMatchVisuals,
+} from './vision-matcher.js';
+
 const TERMINAL_REPORT_STATUSES = new Set(['Recovered', 'Rejected', 'Closed']);
 
 // These terms describe a broad item class or ordinary report wording. They
@@ -135,6 +142,16 @@ function evidenceFor(a, b) {
   const alignedItemName = sameItemName || itemNamesAlign(a.item, b.item, allColors);
   const details = sharedTerms(a, b);
 
+  // Subtype & brand semantic detection
+  const subtypeA = detectCanonicalSubtype(a.item, a.category);
+  const subtypeB = detectCanonicalSubtype(b.item, b.category);
+  const sameSubtype = Boolean(subtypeA && subtypeB && subtypeA === subtypeB);
+
+  const brandsA = extractBrands(`${a.item || ''} ${a.description || ''}`);
+  const brandsB = extractBrands(`${b.item || ''} ${b.description || ''}`);
+  const sharedBrands = brandsA.filter((brand) => brandsB.includes(brand));
+  const brandConflict = brandsA.length > 0 && brandsB.length > 0 && sharedBrands.length === 0;
+
   const sameColor = colorsA.size > 0 && colorsB.size > 0 && hasOverlap(colorsA, colorsB);
   const colorConflict = colorsA.size > 0 && colorsB.size > 0 && !sameColor;
   const colorMissing = colorsA.size === 0 || colorsB.size === 0;
@@ -154,6 +171,7 @@ function evidenceFor(a, b) {
   // loosely similar wording. Missing values are neutral, never positive.
   const qualifies = !categoryConflict
     && !colorConflict
+    && !brandConflict
     && (
       (sameCategory && (alignedItemName || details.length >= 2 || (details.length >= 1 && sameColor && (sameLocation || closeDates))))
       || (categoryMissing && alignedItemName && (details.length >= 1 || sameColor) && (sameLocation || closeDates))
@@ -166,6 +184,7 @@ function evidenceFor(a, b) {
   else if (details.length >= 3) score += 25;
   else if (details.length === 2) score += 19;
   else if (details.length === 1) score += 10;
+  if (sharedBrands.length > 0) score += 8;
   if (sameColor) score += 10;
   if (sameLocation) score += 8;
   if (veryNearDates) score += 7;
@@ -260,4 +279,74 @@ export function buildMatches(reports, user, { clean, publicReport }) {
     }
   }
   return matches.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+}
+
+/**
+ * Asynchronously enhances candidate matches with deep multimodal vision analysis
+ * and semantic image-to-description comparison.
+ */
+export async function enhanceMatchesWithAI(matches, { getImageBuffer, apiKey } = {}) {
+  if (!Array.isArray(matches) || matches.length === 0) return matches;
+
+  const enhanced = await Promise.all(
+    matches.map(async (match) => {
+      try {
+        const visual = await analyzeMatchVisuals({
+          lostReport: match.lost,
+          foundReport: match.found,
+          getImageBuffer,
+          apiKey,
+        });
+
+        if (!visual) return match;
+
+        const visualScore = typeof visual.visualSimilarity === 'number' ? visual.visualSimilarity : match.score;
+        const hasVisualMatch = Boolean(visual.hasImageAnalysis);
+        const finalScore = hasVisualMatch
+          ? Math.min(100, Math.max(match.score, Math.round(match.score * 0.35 + visualScore * 0.65)))
+          : match.score;
+
+        const combinedReasons = [...match.reasons];
+        if (visual.reason && !combinedReasons.includes(visual.reason)) {
+          combinedReasons.unshift(visual.reason);
+        }
+        if (Array.isArray(visual.details)) {
+          for (const d of visual.details) {
+            if (d && !combinedReasons.includes(d)) {
+              combinedReasons.push(d);
+            }
+          }
+        }
+
+        const isHighConfidence = finalScore >= 85 || visualScore >= 90;
+
+        return {
+          ...match,
+          score: finalScore,
+          visualScore,
+          hasImageAnalysis: hasVisualMatch,
+          aiVisionVerified: Boolean(hasVisualMatch && visual.matched),
+          detectedObject: visual.detectedObject || visual.objectType || null,
+          detectedBrand: visual.detectedBrand || null,
+          visualReason: visual.reason || null,
+          visualDetails: Array.isArray(visual.details) ? visual.details : [],
+          strength: isHighConfidence
+            ? 'High confidence AI vision match'
+            : finalScore >= 70
+              ? 'Strong AI multimodal lead'
+              : 'Possible lead',
+          label: match.label || 'Possible Match — Admin Verification Required',
+          aiVisionBadge: hasVisualMatch ? 'AI Vision & Description Verified' : null,
+          reasons: combinedReasons,
+          limitations: hasVisualMatch
+            ? 'AI multimodal vision & semantic description comparison. Physical verification required before handover.'
+            : 'AI-powered semantic text and report-metadata comparison. Administrator verification required before item release.',
+        };
+      } catch (err) {
+        return match;
+      }
+    })
+  );
+
+  return enhanced.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 }

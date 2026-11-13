@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useRef } from 'react';
 import {
   Activity, Archive, ArrowRight, Building2, Check, ChevronRight, ClipboardList,
-  FileCheck2, FileText, Handshake, Inbox, LayoutDashboard, LoaderCircle,
+  Eye, FileCheck2, FileText, Handshake, Inbox, LayoutDashboard, LoaderCircle,
   Flag, MapPinned, MessageCircle, Package, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, Trash2, TriangleAlert, Users, X,
 } from 'lucide-react';
 import { useMemo } from 'react';
@@ -415,17 +415,26 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
       const currentStatus = match.status || match.lost.status;
       return (
         <article className="panel admin-match admin-match-rich" key={match.id}>
-          <div className="admin-match-score">
-            {match.strength}
-            {match.score ? <span style={{ fontSize: '13px', fontWeight: 'bold' }}>{match.score}% lead</span> : null}
-            <small>rule-based lead</small>
+          <div
+            className="admin-match-score"
+            style={match.hasImageAnalysis ? { borderColor: '#10b981', background: 'rgba(16, 185, 129, 0.08)' } : {}}
+          >
+            <Sparkles size={20} style={match.hasImageAnalysis ? { color: '#059669' } : {}} />
+            {match.score ? (
+              <span style={{ fontSize: '13px', fontWeight: 'bold', color: match.hasImageAnalysis ? '#059669' : 'inherit' }}>
+                {match.score}% match
+              </span>
+            ) : null}
+            <small style={{ fontWeight: 600, color: match.hasImageAnalysis ? '#059669' : 'inherit' }}>
+              {match.hasImageAnalysis ? 'AI Multimodal Vision' : 'AI semantic lead'}
+            </small>
           </div>
           <div className="admin-match-pair">
             <div>
               <span className="eyebrow">{match.lost.ref ? `${match.lost.ref} · LOST` : 'LOST REPORT'}</span>
               <ReportImage report={match.lost}/>
               <b>{match.lost.item}</b>
-              <small>{match.lost.ref} · {match.lost.category} · {match.lost.location} · {match.lost.date}</small>
+              <small>{match.lost.ref} · {match.lost.category} · {String(match.lost.location || '').replace(/Â·/g, '·')} · {match.lost.date}</small>
               <span className={`status status-${match.lost.status?.toLowerCase().replaceAll(' ', '-')}`}>{match.lost.status}</span>
             </div>
             <ArrowRight aria-hidden="true" size={18}/>
@@ -433,12 +442,38 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
               <span className="eyebrow">{match.found.ref ? `${match.found.ref} · FOUND` : 'FOUND REPORT'}</span>
               <ReportImage report={match.found}/>
               <b>{match.found.item}</b>
-              <small>{match.found.ref} · {match.found.category} · {match.found.location} · {match.found.date}</small>
+              <small>{match.found.ref} · {match.found.category} · {String(match.found.location || '').replace(/Â·/g, '·')} · {match.found.date}</small>
               <span className={`status status-${match.found.status?.toLowerCase().replaceAll(' ', '-')}`}>{match.found.status}</span>
             </div>
           </div>
           <div>
-            <p>{match.reasons.join(' · ') || 'Limited matching details'}</p>
+            {match.aiVisionBadge && (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 10px', borderRadius: '14px', background: '#ecfdf5', color: '#047857', fontSize: '0.78rem', fontWeight: 600, marginBottom: '8px' }}>
+                <Eye size={13}/> {match.aiVisionBadge}
+                {match.visualScore && <span>· Visual similarity: {match.visualScore}%</span>}
+              </div>
+            )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', margin: '6px 0' }}>
+              {(match.reasons || []).map((r, i) => {
+                const isVision = r.includes('AI Vision') || r.includes('AI Visual') || r.includes('Visual');
+                return (
+                  <span
+                    key={i}
+                    style={{
+                      fontSize: '0.82rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      color: isVision ? '#047857' : '#4b5563',
+                      fontWeight: isVision ? 500 : 400,
+                    }}
+                  >
+                    {isVision ? <Eye size={13} style={{ color: '#059669', flexShrink: 0 }} /> : <Check size={12} style={{ color: '#9ca3af', flexShrink: 0 }} />}
+                    {r}
+                  </span>
+                );
+              })}
+            </div>
             {match.cautions?.length > 0 && <p className="admin-match-cautions">Review notes: {match.cautions.join(' ')}</p>}
             <p className="admin-match-cautions">{match.limitations}</p>
             <div className="split-actions" style={{ marginTop: '12px', flexWrap: 'wrap', gap: '8px' }}>
