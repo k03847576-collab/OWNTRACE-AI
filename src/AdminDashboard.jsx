@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useRef } from 'react';
 import {
   Activity, Archive, ArrowRight, Building2, Check, ChevronRight, ClipboardList,
-  Eye, FileCheck2, FileText, Handshake, Inbox, LayoutDashboard, LoaderCircle,
+  Eye, FileCheck2, FileText, Handshake, Inbox, Info, LayoutDashboard, LoaderCircle,
   Flag, MapPinned, MessageCircle, Package, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, Trash2, TriangleAlert, Users, X,
 } from 'lucide-react';
 import { useMemo } from 'react';
@@ -417,16 +417,16 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
         <article className="panel admin-match admin-match-rich" key={match.id}>
           <div
             className="admin-match-score"
-            style={match.hasImageAnalysis ? { borderColor: '#10b981', background: 'rgba(16, 185, 129, 0.08)' } : {}}
+            style={match.physicalIdentityConfidence >= 75 ? { borderColor: '#10b981', background: 'rgba(16, 185, 129, 0.08)' } : (match.score < 50 ? { borderColor: '#cbd5e1', background: '#f8fafc' } : {})}
           >
-            <Sparkles size={20} style={match.hasImageAnalysis ? { color: '#059669' } : {}} />
+            <Sparkles size={20} style={match.physicalIdentityConfidence >= 75 ? { color: '#059669' } : {}} />
             {match.score ? (
-              <span style={{ fontSize: '13px', fontWeight: 'bold', color: match.hasImageAnalysis ? '#059669' : 'inherit' }}>
-                {match.score}% match
+              <span style={{ fontSize: '13px', fontWeight: 'bold', color: match.physicalIdentityConfidence >= 75 ? '#059669' : 'inherit' }}>
+                {match.score}% score
               </span>
             ) : null}
-            <small style={{ fontWeight: 600, color: match.hasImageAnalysis ? '#059669' : 'inherit' }}>
-              {match.hasImageAnalysis ? 'AI Multimodal Vision' : 'AI semantic lead'}
+            <small style={{ fontWeight: 600, color: match.physicalIdentityConfidence >= 75 ? '#059669' : '#64748b' }}>
+              {match.strength || 'Candidate Lead'}
             </small>
           </div>
           <div className="admin-match-pair">
@@ -447,33 +447,73 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
             </div>
           </div>
           <div>
-            {match.aiVisionBadge && (
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 10px', borderRadius: '14px', background: '#ecfdf5', color: '#047857', fontSize: '0.78rem', fontWeight: 600, marginBottom: '8px' }}>
-                <Eye size={13}/> {match.aiVisionBadge}
-                {match.visualScore && <span>· Visual similarity: {match.visualScore}%</span>}
+            {/* Multi-Stage Metrics Breakdown */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px', margin: '10px 0', padding: '10px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+              <div>
+                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>CATEGORY COMPATIBILITY</small>
+                <strong style={{ color: match.categoryCompatibility === 'Incompatible' ? '#b91c1c' : '#047857', fontSize: '12px' }}>
+                  {match.categoryCompatibility || 'Compatible'}
+                </strong>
               </div>
-            )}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', margin: '6px 0' }}>
-              {(match.reasons || []).map((r, i) => {
-                const isVision = r.includes('AI Vision') || r.includes('AI Visual') || r.includes('Visual');
-                return (
-                  <span
-                    key={i}
-                    style={{
-                      fontSize: '0.82rem',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      color: isVision ? '#047857' : '#4b5563',
-                      fontWeight: isVision ? 500 : 400,
-                    }}
-                  >
-                    {isVision ? <Eye size={13} style={{ color: '#059669', flexShrink: 0 }} /> : <Check size={12} style={{ color: '#9ca3af', flexShrink: 0 }} />}
-                    {r}
-                  </span>
-                );
-              })}
+              <div>
+                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>ATTRIBUTE SIMILARITY</small>
+                <strong style={{ fontSize: '12px', color: '#1e293b' }}>
+                  {typeof match.attributeSimilarity === 'number' ? `${match.attributeSimilarity}%` : 'N/A'}
+                </strong>
+              </div>
+              <div>
+                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>VISUAL APPEARANCE</small>
+                <strong style={{ fontSize: '12px', color: '#1e293b' }}>
+                  {typeof match.visualAppearanceSimilarity === 'number' ? `${match.visualAppearanceSimilarity}%` : 'Insufficient visual evidence'}
+                </strong>
+              </div>
+              <div>
+                <small style={{ color: '#64748b', display: 'block', fontSize: '10px', fontWeight: 600 }}>PHYSICAL IDENTITY</small>
+                <strong style={{ fontSize: '12px', color: match.physicalIdentityConfidence >= 75 ? '#047857' : (match.physicalIdentityConfidence >= 50 ? '#d97706' : '#64748b') }}>
+                  {typeof match.physicalIdentityConfidence === 'number' ? `${match.physicalIdentityConfidence}%` : 'Uncertain'}
+                </strong>
+              </div>
             </div>
+
+            {/* AI Evidence Analysis */}
+            <div style={{ margin: '8px 0', fontSize: '11px', lineHeight: '1.5' }}>
+              {match.positiveEvidence?.length > 0 && (
+                <div style={{ marginBottom: '6px' }}>
+                  <span style={{ color: '#047857', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <Check size={12}/> Positive matching evidence:
+                  </span>
+                  <ul style={{ margin: '2px 0 0 16px', padding: 0, color: '#334155' }}>
+                    {match.positiveEvidence.map((e, idx) => <li key={idx}>{e}</li>)}
+                  </ul>
+                </div>
+              )}
+              {match.contradictoryEvidence?.length > 0 && (
+                <div style={{ marginBottom: '6px' }}>
+                  <span style={{ color: '#dc2626', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <TriangleAlert size={12}/> Contradictory evidence:
+                  </span>
+                  <ul style={{ margin: '2px 0 0 16px', padding: 0, color: '#991b1b' }}>
+                    {match.contradictoryEvidence.map((c, idx) => <li key={idx}>{c}</li>)}
+                  </ul>
+                </div>
+              )}
+              {match.missingEvidence?.length > 0 && (
+                <div style={{ marginBottom: '6px' }}>
+                  <span style={{ color: '#d97706', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <Info size={12}/> Missing identifying details:
+                  </span>
+                  <ul style={{ margin: '2px 0 0 16px', padding: 0, color: '#475569' }}>
+                    {match.missingEvidence.map((m, idx) => <li key={idx}>{m}</li>)}
+                  </ul>
+                </div>
+              )}
+              {match.aiRecommendation && (
+                <div style={{ marginTop: '6px', padding: '6px 10px', background: '#eff6ff', borderRadius: '6px', borderLeft: '3px solid #3b82f6', color: '#1e40af' }}>
+                  <strong>AI Assessment:</strong> {match.aiRecommendation}
+                </div>
+              )}
+            </div>
+
             {match.cautions?.length > 0 && <p className="admin-match-cautions">Review notes: {match.cautions.join(' ')}</p>}
             <p className="admin-match-cautions">{match.limitations}</p>
             <div className="split-actions" style={{ marginTop: '12px', flexWrap: 'wrap', gap: '8px' }}>

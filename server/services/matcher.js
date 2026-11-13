@@ -1,7 +1,9 @@
 import {
   detectCanonicalSubtype,
   extractBrands,
+  getCanonicalBrand,
   extractPhysicalFeatures,
+  extractDistinctiveFeatures,
   analyzeMatchVisuals,
 } from './vision-matcher.js';
 
@@ -142,15 +144,20 @@ function evidenceFor(a, b) {
   const alignedItemName = sameItemName || itemNamesAlign(a.item, b.item, allColors);
   const details = sharedTerms(a, b);
 
-  // Subtype & brand semantic detection
+  // Subtype & brand semantic detection with hard contradiction check
   const subtypeA = detectCanonicalSubtype(a.item, a.category);
   const subtypeB = detectCanonicalSubtype(b.item, b.category);
   const sameSubtype = Boolean(subtypeA && subtypeB && subtypeA === subtypeB);
+  const subtypeConflict = Boolean(subtypeA && subtypeB && subtypeA !== subtypeB);
 
-  const brandsA = extractBrands(`${a.item || ''} ${a.description || ''}`);
-  const brandsB = extractBrands(`${b.item || ''} ${b.description || ''}`);
-  const sharedBrands = brandsA.filter((brand) => brandsB.includes(brand));
-  const brandConflict = brandsA.length > 0 && brandsB.length > 0 && sharedBrands.length === 0;
+  const brandA = getCanonicalBrand(`${a.item || ''} ${a.description || ''}`);
+  const brandB = getCanonicalBrand(`${b.item || ''} ${b.description || ''}`);
+  const brandConflict = Boolean(brandA && brandB && brandA !== brandB);
+  const brandMatch = Boolean(brandA && brandB && brandA === brandB);
+
+  const distinctiveA = extractDistinctiveFeatures(`${a.item || ''} ${a.description || ''}`);
+  const distinctiveB = extractDistinctiveFeatures(`${b.item || ''} ${b.description || ''}`);
+  const sharedDistinctive = distinctiveA.filter((f) => distinctiveB.includes(f));
 
   const sameColor = colorsA.size > 0 && colorsB.size > 0 && hasOverlap(colorsA, colorsB);
   const colorConflict = colorsA.size > 0 && colorsB.size > 0 && !sameColor;
@@ -167,25 +174,27 @@ function evidenceFor(a, b) {
   const nearbyDates = daysApart !== null && daysApart <= 7;
   const closeDates = daysApart !== null && daysApart <= 14;
 
-  // A different declared category or colour is stronger contrary evidence than
+  // A different declared category, subtype, brand, or colour is stronger contrary evidence than
   // loosely similar wording. Missing values are neutral, never positive.
   const qualifies = !categoryConflict
+    && !subtypeConflict
     && !colorConflict
     && !brandConflict
     && (
-      (sameCategory && (alignedItemName || details.length >= 2 || (details.length >= 1 && sameColor && (sameLocation || closeDates))))
+      (sameCategory && (alignedItemName || sharedDistinctive.length >= 1 || details.length >= 2 || (details.length >= 1 && sameColor && (sameLocation || closeDates))))
       || (categoryMissing && alignedItemName && (details.length >= 1 || sameColor) && (sameLocation || closeDates))
     );
 
   let score = 0;
-  if (sameCategory) score += 30;
-  if (sameItemName) score += 32;
-  else if (alignedItemName) score += 28;
-  else if (details.length >= 3) score += 25;
-  else if (details.length === 2) score += 19;
-  else if (details.length === 1) score += 10;
-  if (sharedBrands.length > 0) score += 8;
-  if (sameColor) score += 10;
+  if (sameCategory) score += 20;
+  if (sameItemName) score += 25;
+  else if (alignedItemName) score += 20;
+  if (details.length >= 3) score += 20;
+  else if (details.length === 2) score += 15;
+  else if (details.length === 1) score += 8;
+  if (brandMatch) score += 15;
+  if (sharedDistinctive.length >= 1) score += 15;
+  if (sameColor) score += 8;
   if (sameLocation) score += 8;
   if (veryNearDates) score += 7;
   else if (nearbyDates) score += 5;
@@ -300,11 +309,24 @@ export async function enhanceMatchesWithAI(matches, { getImageBuffer, apiKey } =
 
         if (!visual) return match;
 
-        const visualScore = typeof visual.visualSimilarity === 'number' ? visual.visualSimilarity : match.score;
-        const hasVisualMatch = Boolean(visual.hasImageAnalysis);
-        const finalScore = hasVisualMatch
-          ? Math.min(100, Math.max(match.score, Math.round(match.score * 0.35 + visualScore * 0.65)))
-          : match.score;
+        // If hard contradiction occurred during analysis (brand conflict, category conflict, etc.)
+        if (visual.categoryCompatibility === 'Incompatible' || visual.score === 0) {
+          return {
+            ...match,
+            score: 0,
+            attributeSimilarity: 0,
+            visualAppearanceSimilarity: 0,
+            physicalIdentityConfidence: 0,
+            categoryCompatibility: 'Incompatible',
+            positiveEvidence: [],
+            contradictoryEvidence: visual.contradictoryEvidence || ['Contradictory attributes detected'],
+            missingEvidence: visual.missingEvidence || [],
+            aiRecommendation: visual.aiRecommendation || 'Match rejected due to contradictory attributes.',
+            strength: 'Low Confidence Lead',
+            label: match.label || 'Possible Match — Admin Verification Required',
+            cautions: [...match.cautions, ...(visual.contradictoryEvidence || [])],
+          };
+        }
 
         const combinedReasons = [...match.reasons];
         if (visual.reason && !combinedReasons.includes(visual.reason)) {
@@ -318,28 +340,50 @@ export async function enhanceMatchesWithAI(matches, { getImageBuffer, apiKey } =
           }
         }
 
-        const isHighConfidence = finalScore >= 85 || visualScore >= 90;
+        const calibratedScore = typeof visual.score === 'number' ? visual.score : match.score;
+        const identityConfidence = typeof visual.physicalIdentityConfidence === 'number' ? visual.physicalIdentityConfidence : 25;
+        const appearanceSimilarity = typeof visual.visualAppearanceSimilarity === 'number' ? visual.visualAppearanceSimilarity : null;
+        const attrSimilarity = typeof visual.attributeSimilarity === 'number' ? visual.attributeSimilarity : 50;
+
+        let strengthLabel = visual.strength || 'Weak Candidate';
+        if (calibratedScore >= 85 && identityConfidence >= 75) {
+          strengthLabel = 'Strong Candidate Match';
+        } else if (calibratedScore >= 70) {
+          strengthLabel = 'Possible Match — Requires Review';
+        } else if (calibratedScore >= 50) {
+          strengthLabel = 'Weak Candidate — Do Not Auto-Promote';
+        } else {
+          strengthLabel = 'Low Confidence Lead';
+        }
+
+        const isVisualVerified = Boolean(visual.hasImageAnalysis && identityConfidence >= 70);
 
         return {
           ...match,
-          score: finalScore,
-          visualScore,
-          hasImageAnalysis: hasVisualMatch,
-          aiVisionVerified: Boolean(hasVisualMatch && visual.matched),
-          detectedObject: visual.detectedObject || visual.objectType || null,
+          score: calibratedScore,
+          visualScore: identityConfidence,
+          attributeSimilarity: attrSimilarity,
+          visualAppearanceSimilarity: appearanceSimilarity,
+          physicalIdentityConfidence: identityConfidence,
+          categoryCompatibility: visual.categoryCompatibility || 'Compatible',
+          positiveEvidence: visual.positiveEvidence || [],
+          contradictoryEvidence: visual.contradictoryEvidence || [],
+          missingEvidence: visual.missingEvidence || [],
+          aiRecommendation: visual.aiRecommendation || 'Manual review required before verification.',
+          hasImageAnalysis: visual.hasImageAnalysis,
+          aiVisionVerified: isVisualVerified,
+          detectedObject: visual.detectedObject || null,
           detectedBrand: visual.detectedBrand || null,
           visualReason: visual.reason || null,
           visualDetails: Array.isArray(visual.details) ? visual.details : [],
-          strength: isHighConfidence
-            ? 'High confidence AI vision match'
-            : finalScore >= 70
-              ? 'Strong AI multimodal lead'
-              : 'Possible lead',
+          strength: strengthLabel,
           label: match.label || 'Possible Match — Admin Verification Required',
-          aiVisionBadge: hasVisualMatch ? 'AI Vision & Description Verified' : null,
+          aiVisionBadge: isVisualVerified
+            ? 'Verified Physical Identity'
+            : (visual.hasImageAnalysis ? 'Visual Inspected — Generic Appearance' : null),
           reasons: combinedReasons,
-          limitations: hasVisualMatch
-            ? 'AI multimodal vision & semantic description comparison. Physical verification required before handover.'
+          limitations: visual.hasImageAnalysis
+            ? 'Identity-based multi-stage AI matching. Evaluates distinctive features, wear, and physical identity. Physical handover requires administrator verification.'
             : 'AI-powered semantic text and report-metadata comparison. Administrator verification required before item release.',
         };
       } catch (err) {
@@ -348,5 +392,7 @@ export async function enhanceMatchesWithAI(matches, { getImageBuffer, apiKey } =
     })
   );
 
-  return enhanced.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  return enhanced
+    .filter((m) => m.score > 0)
+    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 }

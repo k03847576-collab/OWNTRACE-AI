@@ -697,9 +697,9 @@ export function OperationalMatches() {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               {match.score ? <span className="match-id" style={{ fontWeight: 600 }}>{match.score}% MATCH</span> : null}
-              {match.hasImageAnalysis && match.visualScore ? (
-                <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '10px', background: '#ecfdf5', color: '#047857', fontWeight: 600 }}>
-                  Vision: {match.visualScore}%
+              {typeof match.physicalIdentityConfidence === 'number' ? (
+                <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '10px', background: match.physicalIdentityConfidence >= 75 ? '#ecfdf5' : '#f8fafc', color: match.physicalIdentityConfidence >= 75 ? '#047857' : '#64748b', fontWeight: 600, border: '1px solid #e2e8f0' }}>
+                  Identity: {match.physicalIdentityConfidence}%
                 </span>
               ) : null}
               <strong className="match-strength" title="Match lead strength">{match.strength || 'Possible lead'}</strong>
@@ -731,6 +731,32 @@ export function OperationalMatches() {
             </div>
           </div>
 
+          {/* Multi-Stage Metrics Breakdown */}
+          {match.attributeSimilarity !== undefined && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '6px', margin: '8px 0', padding: '8px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0', fontSize: '10px' }}>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>CATEGORY</span>
+                <strong style={{ color: match.categoryCompatibility === 'Incompatible' ? '#b91c1c' : '#047857' }}>
+                  {match.categoryCompatibility || 'Compatible'}
+                </strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>ATTRIBUTES</span>
+                <strong>{typeof match.attributeSimilarity === 'number' ? `${match.attributeSimilarity}%` : 'N/A'}</strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>APPEARANCE</span>
+                <strong>{typeof match.visualAppearanceSimilarity === 'number' ? `${match.visualAppearanceSimilarity}%` : 'No photo'}</strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>PHYSICAL IDENTITY</span>
+                <strong style={{ color: match.physicalIdentityConfidence >= 75 ? '#047857' : (match.physicalIdentityConfidence >= 50 ? '#d97706' : '#64748b') }}>
+                  {typeof match.physicalIdentityConfidence === 'number' ? `${match.physicalIdentityConfidence}%` : 'Uncertain'}
+                </strong>
+              </div>
+            </div>
+          )}
+
           <div className="match-reasons-wrap">
             <span className="reasons-heading">What may align:</span>
             <div className="reasons-pills">
@@ -748,6 +774,12 @@ export function OperationalMatches() {
               })}
             </div>
           </div>
+
+          {match.aiRecommendation && (
+            <div style={{ margin: '8px 0', padding: '6px 10px', background: '#eff6ff', borderRadius: '6px', borderLeft: '3px solid #3b82f6', color: '#1e40af', fontSize: '11px' }}>
+              <strong>AI Assessment:</strong> {match.aiRecommendation}
+            </div>
+          )}
 
           {match.cautions?.length > 0 && (
             <p className="operational-cautions"><TriangleAlert size={14}/> Review notes: {match.cautions.join(' ')}</p>
