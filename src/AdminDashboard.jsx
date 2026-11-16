@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useRef } from 'react';
 import {
-  Activity, Archive, ArrowRight, Building2, Check, ChevronRight, ClipboardList,
+  Activity, Archive, ArrowRight, Building2, Check, ChevronRight, ClipboardList, Clock,
   Eye, FileCheck2, FileText, Handshake, Inbox, Info, LayoutDashboard, LoaderCircle,
-  Flag, MapPinned, MessageCircle, Package, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, Trash2, TriangleAlert, Users, X,
+  Flag, MapPinned, MessageCircle, Package, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, Trash2, TriangleAlert, User, Users, X,
 } from 'lucide-react';
 import { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -469,186 +469,229 @@ function ReportModerationModal({ report, onClose, onSave }) {
 
 function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
   const [updating, setUpdating] = useState('');
+  const sortedMatches = useMemo(() => {
+    const getMatchTime = (m) => Math.max(
+      Date.parse(m.createdAt || 0) || 0,
+      Date.parse(m.lost?.createdAt || m.lost?.date || 0) || 0,
+      Date.parse(m.found?.createdAt || m.found?.date || 0) || 0
+    );
+    return [...matches].sort((a, b) => getMatchTime(b) - getMatchTime(a) || b.score - a.score);
+  }, [matches]);
+
   return <>
-    <SectionHeading title="Possible Matches" description="Review both reports before requesting customer confirmation. A candidate is never proof of ownership or approval." count={matches.length}/>
-    <div className="admin-match-list">{matches.map((match) => {
+    <SectionHeading title="Possible Matches" description="Review both reports before requesting customer confirmation. A candidate is never proof of ownership or approval." count={sortedMatches.length}/>
+    <div className="admin-match-list">{sortedMatches.map((match) => {
       const isUpdating = updating === match.id;
       const currentStatus = match.status || match.lost.status;
       return (
-        <article className="panel admin-match admin-match-rich" key={match.id}>
-          <div className={`admin-match-score ${match.physicalIdentityConfidence >= 75 ? 'score-high' : match.score < 50 ? 'score-low' : 'score-med'}`}>
-            <Sparkles size={20} className="score-icon" />
-            {match.score ? (
-              <span className="score-num">
-                {match.score}% score
+        <article className="panel admin-match admin-match-card-horizontal" key={match.id}>
+          {match.isExactImageDuplicate && (
+            <div className="match-duplicate-banner-full">
+              <Sparkles size={16} />
+              <span>Exact image duplicate detected: Identical image file uploaded to both reports (100% duplicate match)</span>
+            </div>
+          )}
+
+          <div className="match-horizontal-row">
+            {/* 1. MATCH SCORE */}
+            <div className={`match-card-col match-col-score ${match.physicalIdentityConfidence >= 75 ? 'score-high' : match.score < 50 ? 'score-low' : 'score-med'}`}>
+              <span className="match-score-eyebrow">CONFIDENCE</span>
+              <div className="match-score-main">
+                <Sparkles size={20} className="score-icon" />
+                {match.score ? (
+                  <span className="score-num">{match.score}%</span>
+                ) : null}
+              </div>
+              <strong className="score-label">{match.strength || 'Candidate Lead'}</strong>
+              <span className={`status status-${currentStatus?.toLowerCase().replaceAll(' ', '-')}`}>
+                {currentStatus}
               </span>
-            ) : null}
-            <small className="score-label">
-              {match.strength || 'Candidate Lead'}
-            </small>
-          </div>
-          <div className="admin-match-pair">
-            <div>
-              <span className="eyebrow">{match.lost.ref ? `${match.lost.ref} · LOST` : 'LOST REPORT'}</span>
-              <ReportImage report={match.lost}/>
-              <b>{match.lost.item}</b>
-              <small>{match.lost.ref} · {match.lost.category} · {String(match.lost.location || '').replace(/Â·/g, '·')} · {match.lost.date}</small>
-              <span className={`status status-${match.lost.status?.toLowerCase().replaceAll(' ', '-')}`}>{match.lost.status}</span>
             </div>
-            <ArrowRight aria-hidden="true" size={18}/>
-            <div>
-              <span className="eyebrow">{match.found.ref ? `${match.found.ref} · FOUND` : 'FOUND REPORT'}</span>
-              <ReportImage report={match.found}/>
-              <b>{match.found.item}</b>
-              <small>{match.found.ref} · {match.found.category} · {String(match.found.location || '').replace(/Â·/g, '·')} · {match.found.date}</small>
-              <span className={`status status-${match.found.status?.toLowerCase().replaceAll(' ', '-')}`}>{match.found.status}</span>
+
+            {/* 2. LOST REPORT */}
+            <div className="match-card-col match-col-report match-col-lost">
+              <div className="match-report-badge-row">
+                <span className="eyebrow eyebrow-pill pill-lost">LOST REPORT</span>
+                <code className="match-ref-code">{match.lost.ref || 'No ref'}</code>
+              </div>
+              <div className="match-report-img-wrap">
+                <ReportImage report={match.lost}/>
+              </div>
+              <b className="match-item-title">{match.lost.item}</b>
+              <div className="match-report-meta">
+                <span className="match-meta-pill">{match.lost.category}</span>
+                <span className="match-meta-loc" title={match.lost.location}><MapPinned size={12}/> {String(match.lost.location || 'Unspecified').replace(/Â·/g, '·')}</span>
+                <span className="match-meta-date"><Clock size={12}/> {match.lost.date}</span>
+              </div>
+              <span className={`status status-${match.lost.status?.toLowerCase().replaceAll(' ', '-')}`}>
+                {match.lost.status}
+              </span>
             </div>
-          </div>
-          <div className="admin-match-details">
-            {match.isExactImageDuplicate && (
-              <div className="match-duplicate-banner">
-                <Sparkles size={14} />
-                <span>Exact image duplicate detected: Identical image file uploaded to both reports (100% duplicate match)</span>
-              </div>
-            )}
-            {/* Multi-Stage Metrics Breakdown */}
-            <div className="match-breakdown-grid">
-              <div className="match-metric-col">
-                <small>CATEGORY</small>
-                <strong className={match.categoryCompatibility === 'Incompatible' ? 'val-danger' : 'val-success'}>
-                  {match.categoryCompatibility || 'Compatible'}
-                </strong>
-              </div>
-              <div className="match-metric-col">
-                <small>ATTRIBUTES</small>
-                <strong>
-                  {typeof match.attributeSimilarity === 'number' ? `${match.attributeSimilarity}%` : 'Insufficient evidence'}
-                </strong>
-              </div>
-              <div className="match-metric-col">
-                <small>VISUAL APPEARANCE</small>
-                <strong>
-                  {typeof match.visualAppearanceSimilarity === 'number' ? `${match.visualAppearanceSimilarity}%` : 'Insufficient evidence'}
-                </strong>
-              </div>
-              <div className="match-metric-col">
-                <small>PHYSICAL IDENTITY</small>
-                <strong className={match.physicalIdentityConfidence >= 75 ? 'val-success' : (match.physicalIdentityConfidence >= 50 ? 'val-warning' : 'val-muted')}>
-                  {typeof match.physicalIdentityConfidence === 'number' ? `${match.physicalIdentityConfidence}%` : 'Insufficient evidence'}
-                </strong>
-              </div>
-              <div className="match-metric-col">
-                <small>LOCATION</small>
-                <strong>
-                  {typeof match.locationCompatibility === 'number' ? `${match.locationCompatibility}%` : 'Unspecified'}
-                </strong>
-              </div>
-              <div className="match-metric-col">
-                <small>DATE</small>
-                <strong>
-                  {typeof match.dateCompatibility === 'number' ? `${match.dateCompatibility}%` : 'Unspecified'}
-                </strong>
+
+            {/* ARROW CONNECTOR */}
+            <div className="match-col-arrow" aria-hidden="true">
+              <div className="arrow-circle">
+                <ArrowRight size={18}/>
               </div>
             </div>
 
-            {/* AI Evidence Analysis */}
-            <div className="match-evidence-analysis">
-              {match.positiveEvidence?.length > 0 && (
-                <div className="match-evidence-group positive">
-                  <span className="evidence-header val-success">
-                    <Check size={12}/> Positive matching evidence:
-                  </span>
-                  <ul>
-                    {match.positiveEvidence.map((e, idx) => <li key={idx}>{e}</li>)}
-                  </ul>
-                </div>
-              )}
-              {match.contradictoryEvidence?.length > 0 && (
-                <div className="match-evidence-group contradictory">
-                  <span className="evidence-header val-danger">
-                    <TriangleAlert size={12}/> Contradictory evidence:
-                  </span>
-                  <ul>
-                    {match.contradictoryEvidence.map((c, idx) => <li key={idx}>{c}</li>)}
-                  </ul>
-                </div>
-              )}
-              {match.missingEvidence?.length > 0 && (
-                <div className="match-evidence-group missing">
-                  <span className="evidence-header val-warning">
-                    <Info size={12}/> Missing identifying details:
-                  </span>
-                  <ul>
-                    {match.missingEvidence.map((m, idx) => <li key={idx}>{m}</li>)}
-                  </ul>
-                </div>
-              )}
-              {match.aiRecommendation && (
-                <div className="match-ai-recommendation">
-                  <strong>AI Assessment:</strong> {match.aiRecommendation}
-                </div>
-              )}
+            {/* 3. FOUND REPORT */}
+            <div className="match-card-col match-col-report match-col-found">
+              <div className="match-report-badge-row">
+                <span className="eyebrow eyebrow-pill pill-found">FOUND REPORT</span>
+                <code className="match-ref-code">{match.found.ref || 'No ref'}</code>
+              </div>
+              <div className="match-report-img-wrap">
+                <ReportImage report={match.found}/>
+              </div>
+              <b className="match-item-title">{match.found.item}</b>
+              <div className="match-report-meta">
+                <span className="match-meta-pill">{match.found.category}</span>
+                <span className="match-meta-loc" title={match.found.location}><MapPinned size={12}/> {String(match.found.location || 'Unspecified').replace(/Â·/g, '·')}</span>
+                <span className="match-meta-date"><Clock size={12}/> {match.found.date}</span>
+              </div>
+              <span className={`status status-${match.found.status?.toLowerCase().replaceAll(' ', '-')}`}>
+                {match.found.status}
+              </span>
             </div>
 
-            {match.cautions?.length > 0 && <p className="admin-match-cautions">Review notes: {match.cautions.join(' ')}</p>}
-            <p className="admin-match-cautions">{match.limitations}</p>
-            <div className="split-actions" style={{ marginTop: '12px', flexWrap: 'wrap', gap: '8px' }}>
-              <button className="button button-light button-small" type="button" onClick={() => onOpenReports(match)}>
-                <FileText size={15}/> Open both reports
-              </button>
-              {onStatusChange && (
-                <>
-                  <button
-                    className="button button-dark button-small"
-                    type="button"
-                    disabled={isUpdating || currentStatus === 'Potential Match'}
-                    onClick={async () => {
-                      setUpdating(match.id);
-                      try { await onStatusChange(match, 'Potential Match'); } finally { setUpdating(''); }
-                    }}
-                  >
-                    Move to Potential Match
-                  </button>
-                  <button
-                    className="button button-dark button-small"
-                    type="button"
-                    disabled={isUpdating || currentStatus === 'Verification Required'}
-                    onClick={async () => {
-                      setUpdating(match.id);
-                      try { await onStatusChange(match, 'Verification Required'); } finally { setUpdating(''); }
-                    }}
-                  >
-                    Move to Verification Required
-                  </button>
-                  <button
-                    className="button button-light button-small"
-                    type="button"
-                    disabled={isUpdating || currentStatus === 'Rejected'}
-                    onClick={async () => {
-                      setUpdating(match.id);
-                      try { await onStatusChange(match, 'Rejected'); } finally { setUpdating(''); }
-                    }}
-                  >
-                    Reject Match
-                  </button>
-                  <button
-                    className="button button-light button-small"
-                    type="button"
-                    disabled={isUpdating || currentStatus === 'Closed'}
-                    onClick={async () => {
-                      setUpdating(match.id);
-                      try { await onStatusChange(match, 'Closed'); } finally { setUpdating(''); }
-                    }}
-                  >
-                    Close Match
-                  </button>
-                </>
-              )}
+            {/* 4. MATCH ANALYSIS */}
+            <div className="match-card-col match-col-analysis">
+              <div className="analysis-header-row">
+                <span className="analysis-heading-title"><Sparkles size={14}/> MULTI-STAGE MATCH ANALYSIS</span>
+              </div>
+
+              {/* 6 Metrics Grid */}
+              <div className="match-metrics-grid-pro">
+                <div className="metric-chip">
+                  <span className="metric-chip-label">CATEGORY</span>
+                  <strong className={`metric-chip-value ${match.categoryCompatibility === 'Incompatible' ? 'val-danger' : 'val-success'}`}>
+                    {match.categoryCompatibility || 'Compatible'}
+                  </strong>
+                </div>
+                <div className="metric-chip">
+                  <span className="metric-chip-label">ATTRIBUTES</span>
+                  <strong className="metric-chip-value">
+                    {typeof match.attributeSimilarity === 'number' ? `${match.attributeSimilarity}%` : '—'}
+                  </strong>
+                </div>
+                <div className="metric-chip">
+                  <span className="metric-chip-label">VISUAL APPEARANCE</span>
+                  <strong className="metric-chip-value">
+                    {typeof match.visualAppearanceSimilarity === 'number' ? `${match.visualAppearanceSimilarity}%` : '—'}
+                  </strong>
+                </div>
+                <div className="metric-chip">
+                  <span className="metric-chip-label">PHYSICAL IDENTITY</span>
+                  <strong className={`metric-chip-value ${match.physicalIdentityConfidence >= 75 ? 'val-success' : match.physicalIdentityConfidence >= 50 ? 'val-warning' : 'val-muted'}`}>
+                    {typeof match.physicalIdentityConfidence === 'number' ? `${match.physicalIdentityConfidence}%` : '—'}
+                  </strong>
+                </div>
+                <div className="metric-chip">
+                  <span className="metric-chip-label">LOCATION</span>
+                  <strong className="metric-chip-value">
+                    {typeof match.locationCompatibility === 'number' ? `${match.locationCompatibility}%` : 'Unspecified'}
+                  </strong>
+                </div>
+                <div className="metric-chip">
+                  <span className="metric-chip-label">DATE</span>
+                  <strong className="metric-chip-value">
+                    {typeof match.dateCompatibility === 'number' ? `${match.dateCompatibility}%` : 'Unspecified'}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Evidence & Assessment */}
+              <div className="match-evidence-container">
+                {match.positiveEvidence?.length > 0 && (
+                  <div className="evidence-pill-row positive-evidence">
+                    <span className="evidence-badge val-success"><Check size={12}/> Evidence:</span>
+                    <span className="evidence-text">{match.positiveEvidence.join(' · ')}</span>
+                  </div>
+                )}
+                {match.contradictoryEvidence?.length > 0 && (
+                  <div className="evidence-pill-row contradictory-evidence">
+                    <span className="evidence-badge val-danger"><TriangleAlert size={12}/> Contradictions:</span>
+                    <span className="evidence-text">{match.contradictoryEvidence.join(' · ')}</span>
+                  </div>
+                )}
+                {match.missingEvidence?.length > 0 && (
+                  <div className="evidence-pill-row missing-evidence">
+                    <span className="evidence-badge val-warning"><Info size={12}/> Missing:</span>
+                    <span className="evidence-text">{match.missingEvidence.join(' · ')}</span>
+                  </div>
+                )}
+                {match.aiRecommendation && (
+                  <div className="analysis-recommendation-note">
+                    <b>AI Assessment:</b> {match.aiRecommendation}
+                  </div>
+                )}
+                {match.cautions?.length > 0 && (
+                  <div className="analysis-cautions-note">
+                    <b>Notes:</b> {match.cautions.join(' ')}
+                  </div>
+                )}
+              </div>
+
+              {/* Actions */}
+              <div className="match-actions-row">
+                <button className="button button-light button-small" type="button" onClick={() => onOpenReports(match)}>
+                  <FileText size={14}/> Open both reports
+                </button>
+                {onStatusChange && (
+                  <>
+                    <button
+                      className="button button-dark button-small"
+                      type="button"
+                      disabled={isUpdating || currentStatus === 'Potential Match'}
+                      onClick={async () => {
+                        setUpdating(match.id);
+                        try { await onStatusChange(match, 'Potential Match'); } finally { setUpdating(''); }
+                      }}
+                    >
+                      Move to Potential Match
+                    </button>
+                    <button
+                      className="button button-dark button-small"
+                      type="button"
+                      disabled={isUpdating || currentStatus === 'Verification Required'}
+                      onClick={async () => {
+                        setUpdating(match.id);
+                        try { await onStatusChange(match, 'Verification Required'); } finally { setUpdating(''); }
+                      }}
+                    >
+                      Move to Verification Required
+                    </button>
+                    <button
+                      className="button button-light button-small"
+                      type="button"
+                      disabled={isUpdating || currentStatus === 'Rejected'}
+                      onClick={async () => {
+                        setUpdating(match.id);
+                        try { await onStatusChange(match, 'Rejected'); } finally { setUpdating(''); }
+                      }}
+                    >
+                      Reject Match
+                    </button>
+                    <button
+                      className="button button-light button-small"
+                      type="button"
+                      disabled={isUpdating || currentStatus === 'Closed'}
+                      onClick={async () => {
+                        setUpdating(match.id);
+                        try { await onStatusChange(match, 'Closed'); } finally { setUpdating(''); }
+                      }}
+                    >
+                      Close Match
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </article>
       );
-    })}{matches.length === 0 && <EmptyState title="No possible matches" text="Candidate pairs appear only when active lost and found reports have strong, explainable similarities."/>}</div>
+    })}{sortedMatches.length === 0 && <EmptyState title="No possible matches" text="Candidate pairs appear only when active lost and found reports have strong, explainable similarities."/>}</div>
   </>;
 }
 
@@ -1061,10 +1104,30 @@ function EnhancedAdminMessageCenter({ reports, initialReportId = '' }) {
 */
 
 function ClaimReviewReportMedia({ lostReport, foundReport }) {
-  return <div className="claim-review-media" aria-label="Report images for ownership review">
-    <figure><ReportImage report={lostReport}/><figcaption>Lost report image</figcaption></figure>
-    <figure><ReportImage report={foundReport}/><figcaption>Found report image</figcaption></figure>
-  </div>;
+  return (
+    <div className="claim-review-media" aria-label="Report images for ownership review">
+      <figure className="claim-media-figure">
+        <div className="claim-media-thumb">
+          <ReportImage report={lostReport}/>
+        </div>
+        <figcaption className="claim-media-caption">
+          <span className="claim-media-tag lost-tag">LOST REPORT PHOTO</span>
+          <strong className="claim-media-title">{lostReport?.item || 'Lost Item'}</strong>
+          <small className="claim-media-sub">{lostReport?.ref || 'No ref'}</small>
+        </figcaption>
+      </figure>
+      <figure className="claim-media-figure">
+        <div className="claim-media-thumb">
+          <ReportImage report={foundReport}/>
+        </div>
+        <figcaption className="claim-media-caption">
+          <span className="claim-media-tag found-tag">FOUND REPORT PHOTO</span>
+          <strong className="claim-media-title">{foundReport?.item || 'Found Item'}</strong>
+          <small className="claim-media-sub">{foundReport?.ref || 'No ref'}</small>
+        </figcaption>
+      </figure>
+    </div>
+  );
 }
 
 function ClaimReview({ claims, focusedClaimId = '', onRefresh, onClearFocus }) {
@@ -1096,7 +1159,119 @@ function ClaimReview({ claims, focusedClaimId = '', onRefresh, onClearFocus }) {
     finally { setLoadingNote(''); }
   };
   const visibleClaims = focusedClaimId ? claims.filter((claim) => claim.id === focusedClaimId) : claims;
-  return <><SectionHeading title="Ownership Verification" description="Only an authorized reviewer can decide a claim after recording a genuine ownership check. Match, chat, and photo activity never approve collection." count={visibleClaims.length}/>{focusedClaimId && <div className="notice admin-notice"><span>Reviewing the claim linked to a customer-confirmation request.</span><button className="text-link" type="button" onClick={onClearFocus}>Show all claims</button></div>}{error && <div className="notice">{error}</div>}<div className="admin-claim-list">{visibleClaims.map((claim) => { const transitions = getAllowedClaimTransitions(claim.status); const hasNote = Object.prototype.hasOwnProperty.call(notes, claim.id); const verification = verificationFor(claim.id); const latestActivity = claim.activity?.at(-1); return <article className="panel admin-claim" key={claim.id} id={`claim-${claim.id}`}><div><span className="eyebrow">{claim.status.toUpperCase()}</span><b>Claim {claim.id}</b><small>Claimant: {claim.claimant?.name || 'Unavailable'} · user ID {claim.claimant?.id || 'Unavailable'}</small><small>Lost: {claim.lostReport?.item || 'Unavailable'} ({claim.lostReport?.ref || claim.lostId}) · Found: {claim.foundReport?.item || 'Unavailable'} ({claim.foundReport?.ref || claim.foundId})</small><small>Submitted {new Date(claim.createdAt).toLocaleString()}{latestActivity?.at ? ` · Latest activity: ${latestActivity.status} on ${new Date(latestActivity.at).toLocaleString()}` : ''}</small><ClaimReviewReportMedia lostReport={claim.lostReport} foundReport={claim.foundReport}/>{hasNote ? <p>{notes[claim.id] || 'No private note was provided.'}</p> : <button type="button" className="text-link" onClick={() => viewNote(claim)} disabled={loadingNote === claim.id}>{loadingNote === claim.id ? 'Opening note…' : 'View private note'}</button>}</div>{transitions.length > 0 && <><OwnershipVerificationChecklist value={verification} onChange={(next) => updateVerification(claim.id, next)} approving={transitions.includes('Approved for Collection')} disabled={reviewing === claim.id}/><div className="split-actions">{transitions.map((status) => <button type="button" className={status === 'Approved for Collection' ? 'button button-dark button-small' : 'button button-light button-small'} key={status} onClick={() => review(claim, status)} disabled={reviewing === claim.id}>{reviewing === claim.id ? 'Saving…' : status === 'Approved for Collection' ? 'Approve for collection' : status === 'Rejected' ? 'Reject claim' : 'Mark disputed'}</button>)}</div></>}</article>; })}{visibleClaims.length === 0 && <EmptyState title={focusedClaimId ? 'That claim is unavailable' : 'No ownership claims'} text={focusedClaimId ? 'Refresh and return to the confirmation request.' : 'Submitted review requests will appear here.'}/>}</div></>;
+  return (
+    <>
+      <SectionHeading
+        title="Ownership Verification"
+        description="Only an authorized reviewer can decide a claim after recording a genuine ownership check. Match, chat, and photo activity never approve collection."
+        count={visibleClaims.length}
+      />
+      {focusedClaimId && (
+        <div className="notice admin-notice">
+          <span>Reviewing the claim linked to a customer-confirmation request.</span>
+          <button className="text-link" type="button" onClick={onClearFocus}>Show all claims</button>
+        </div>
+      )}
+      {error && <div className="notice">{error}</div>}
+      <div className="admin-claim-list">
+        {visibleClaims.map((claim) => {
+          const transitions = getAllowedClaimTransitions(claim.status);
+          const hasNote = Object.prototype.hasOwnProperty.call(notes, claim.id);
+          const verification = verificationFor(claim.id);
+          const latestActivity = claim.activity?.at(-1);
+          return (
+            <article className="panel admin-claim admin-claim-card" key={claim.id} id={`claim-${claim.id}`}>
+              <div className="claim-card-header">
+                <div className="claim-header-left">
+                  <span className={`status status-${claim.status.toLowerCase().replaceAll(' ', '-')}`}>{claim.status}</span>
+                  <h3 className="claim-card-title">Claim <code className="claim-id-code">{claim.id}</code></h3>
+                </div>
+                <div className="claim-header-right">
+                  <span className="claim-date-badge"><Clock size={12}/> Submitted {new Date(claim.createdAt).toLocaleString()}</span>
+                </div>
+              </div>
+
+              <div className="claim-info-grid">
+                <div className="claim-info-card">
+                  <span className="claim-info-label"><User size={13}/> Claimant</span>
+                  <strong className="claim-info-value">{claim.claimant?.name || 'Unavailable'}</strong>
+                  <span className="claim-info-sub">User ID: <code>{claim.claimant?.id || 'Unavailable'}</code></span>
+                </div>
+                <div className="claim-info-card lost-border">
+                  <span className="claim-info-label"><FileText size={13}/> Lost Report</span>
+                  <strong className="claim-info-value">{claim.lostReport?.item || 'Unavailable'}</strong>
+                  <span className="claim-info-sub">{claim.lostReport?.ref || claim.lostId} · {claim.lostReport?.category || ''}</span>
+                  {claim.lostReport?.location && <span className="claim-info-loc"><MapPinned size={11}/> {String(claim.lostReport.location).replace(/Â·/g, '·')}</span>}
+                </div>
+                <div className="claim-info-card found-border">
+                  <span className="claim-info-label"><Package size={13}/> Found Report</span>
+                  <strong className="claim-info-value">{claim.foundReport?.item || 'Unavailable'}</strong>
+                  <span className="claim-info-sub">{claim.foundReport?.ref || claim.foundId} · {claim.foundReport?.category || ''}</span>
+                  {claim.foundReport?.location && <span className="claim-info-loc"><MapPinned size={11}/> {String(claim.foundReport.location).replace(/Â·/g, '·')}</span>}
+                </div>
+              </div>
+
+              {latestActivity?.at && (
+                <div className="claim-activity-pill">
+                  <Activity size={12}/> Latest Activity: <b>{latestActivity.status}</b> on {new Date(latestActivity.at).toLocaleString()}
+                </div>
+              )}
+
+              <ClaimReviewReportMedia lostReport={claim.lostReport} foundReport={claim.foundReport}/>
+
+              <div className="claim-note-section">
+                {hasNote ? (
+                  <div className="claim-note-box">
+                    <span className="claim-note-title"><ShieldCheck size={14}/> Private Reviewer Note</span>
+                    <p>{notes[claim.id] || 'No private note was provided.'}</p>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="text-link claim-note-trigger"
+                    onClick={() => viewNote(claim)}
+                    disabled={loadingNote === claim.id}
+                  >
+                    <ShieldCheck size={14}/> {loadingNote === claim.id ? 'Opening note…' : 'View private note'}
+                  </button>
+                )}
+              </div>
+
+              {transitions.length > 0 && (
+                <div className="claim-verification-section">
+                  <OwnershipVerificationChecklist
+                    value={verification}
+                    onChange={(next) => updateVerification(claim.id, next)}
+                    approving={transitions.includes('Approved for Collection')}
+                    disabled={reviewing === claim.id}
+                  />
+                  <div className="split-actions claim-action-buttons">
+                    {transitions.map((status) => (
+                      <button
+                        type="button"
+                        className={status === 'Approved for Collection' ? 'button button-dark button-small' : 'button button-light button-small'}
+                        key={status}
+                        onClick={() => review(claim, status)}
+                        disabled={reviewing === claim.id}
+                      >
+                        {reviewing === claim.id ? 'Saving…' : status === 'Approved for Collection' ? 'Approve for collection' : status === 'Rejected' ? 'Reject claim' : 'Mark disputed'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </article>
+          );
+        })}
+        {visibleClaims.length === 0 && (
+          <EmptyState
+            title={focusedClaimId ? 'That claim is unavailable' : 'No ownership claims'}
+            text={focusedClaimId ? 'Refresh and return to the confirmation request.' : 'Submitted review requests will appear here.'}
+          />
+        )}
+      </div>
+    </>
+  );
 }
 
 function Deposits({ records = [] }) {

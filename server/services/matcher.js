@@ -273,9 +273,11 @@ export function buildMatches(reports, user, { clean, publicReport }) {
 
       const visibleLost = !user || user.role !== 'user' || ownsReport(lostReport) ? clean(lostReport) : publicReport(lostReport);
       const visibleFound = !user || user.role !== 'user' || ownsReport(foundReport) ? clean(foundReport) : publicReport(foundReport);
+      const matchCreatedAt = new Date(Math.max(Date.parse(lostReport.createdAt || lostReport.date || 0) || 0, Date.parse(foundReport.createdAt || foundReport.date || 0) || 0)).toISOString();
 
       matches.push({
         id,
+        createdAt: matchCreatedAt,
         lost: visibleLost,
         found: visibleFound,
         score: evidence.score,
@@ -287,7 +289,12 @@ export function buildMatches(reports, user, { clean, publicReport }) {
       });
     }
   }
-  return matches.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  const getMatchTime = (m) => Math.max(
+    Date.parse(m.createdAt || 0) || 0,
+    Date.parse(m.lost?.createdAt || m.lost?.date || 0) || 0,
+    Date.parse(m.found?.createdAt || m.found?.date || 0) || 0
+  );
+  return matches.sort((a, b) => getMatchTime(b) - getMatchTime(a) || b.score - a.score || a.id.localeCompare(b.id));
 }
 
 /**
@@ -396,7 +403,13 @@ export async function enhanceMatchesWithAI(matches, { getImageBuffer, apiKey } =
     })
   );
 
+  const getMatchTime = (m) => Math.max(
+    Date.parse(m.createdAt || 0) || 0,
+    Date.parse(m.lost?.createdAt || m.lost?.date || 0) || 0,
+    Date.parse(m.found?.createdAt || m.found?.date || 0) || 0
+  );
+
   return enhanced
     .filter((m) => m.score > 0)
-    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    .sort((a, b) => getMatchTime(b) - getMatchTime(a) || b.score - a.score || a.id.localeCompare(b.id));
 }
