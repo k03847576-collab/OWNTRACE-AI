@@ -484,7 +484,7 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
       const isUpdating = updating === match.id;
       const currentStatus = match.status || match.lost.status;
       return (
-        <article className="panel admin-match admin-match-card-horizontal" key={match.id}>
+        <article className="admin-match-card-horizontal" key={match.id}>
           {match.isExactImageDuplicate && (
             <div className="match-duplicate-banner-full">
               <Sparkles size={16} />
@@ -492,9 +492,9 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
             </div>
           )}
 
-          <div className="match-horizontal-row">
-            {/* 1. MATCH SCORE */}
-            <div className={`match-card-col match-col-score ${match.physicalIdentityConfidence >= 75 ? 'score-high' : match.score < 50 ? 'score-low' : 'score-med'}`}>
+          <div className="match-three-sections-row match-horizontal-row">
+            {/* 1. LEFT SECTION: MATCH SCORE (12-15%) */}
+            <div className={`match-card-col match-section-score match-col-score ${match.physicalIdentityConfidence >= 75 ? 'score-high' : match.score < 50 ? 'score-low' : 'score-med'}`}>
               <span className="match-score-eyebrow">CONFIDENCE</span>
               <div className="match-score-main">
                 <Sparkles size={20} className="score-icon" />
@@ -508,55 +508,58 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
               </span>
             </div>
 
-            {/* 2. LOST REPORT */}
-            <div className="match-card-col match-col-report match-col-lost">
-              <div className="match-report-badge-row">
-                <span className="eyebrow eyebrow-pill pill-lost">LOST REPORT</span>
-                <code className="match-ref-code">{match.lost.ref || 'No ref'}</code>
+            {/* 2. CENTER SECTION: LOST & FOUND REPORTS (50-55%) */}
+            <div className="match-section-reports">
+              {/* Lost Report Card */}
+              <div className="match-card-col match-report-card match-col-report match-col-lost match-report-lost">
+                <div className="match-report-badge-row">
+                  <span className="eyebrow eyebrow-pill pill-lost">LOST REPORT</span>
+                  <code className="match-ref-code">{match.lost.ref || 'No ref'}</code>
+                </div>
+                <div className="match-report-img-wrap">
+                  <ReportImage report={match.lost}/>
+                </div>
+                <b className="match-item-title">{match.lost.item}</b>
+                <div className="match-report-meta">
+                  <span className="match-meta-pill">{match.lost.category}</span>
+                  <span className="match-meta-loc" title={match.lost.location}><MapPinned size={12}/> {String(match.lost.location || 'Unspecified').replace(/Â·/g, '·')}</span>
+                  <span className="match-meta-date"><Clock size={12}/> {match.lost.date}</span>
+                </div>
+                <span className={`status status-${match.lost.status?.toLowerCase().replaceAll(' ', '-')}`}>
+                  {match.lost.status}
+                </span>
               </div>
-              <div className="match-report-img-wrap">
-                <ReportImage report={match.lost}/>
+
+              {/* Comparison Arrow */}
+              <div className="match-reports-arrow match-col-arrow" aria-hidden="true">
+                <div className="arrow-circle">
+                  <ArrowRight size={18}/>
+                </div>
               </div>
-              <b className="match-item-title">{match.lost.item}</b>
-              <div className="match-report-meta">
-                <span className="match-meta-pill">{match.lost.category}</span>
-                <span className="match-meta-loc" title={match.lost.location}><MapPinned size={12}/> {String(match.lost.location || 'Unspecified').replace(/Â·/g, '·')}</span>
-                <span className="match-meta-date"><Clock size={12}/> {match.lost.date}</span>
+
+              {/* Found Report Card */}
+              <div className="match-card-col match-report-card match-col-report match-col-found match-report-found">
+                <div className="match-report-badge-row">
+                  <span className="eyebrow eyebrow-pill pill-found">FOUND REPORT</span>
+                  <code className="match-ref-code">{match.found.ref || 'No ref'}</code>
+                </div>
+                <div className="match-report-img-wrap">
+                  <ReportImage report={match.found}/>
+                </div>
+                <b className="match-item-title">{match.found.item}</b>
+                <div className="match-report-meta">
+                  <span className="match-meta-pill">{match.found.category}</span>
+                  <span className="match-meta-loc" title={match.found.location}><MapPinned size={12}/> {String(match.found.location || 'Unspecified').replace(/Â·/g, '·')}</span>
+                  <span className="match-meta-date"><Clock size={12}/> {match.found.date}</span>
+                </div>
+                <span className={`status status-${match.found.status?.toLowerCase().replaceAll(' ', '-')}`}>
+                  {match.found.status}
+                </span>
               </div>
-              <span className={`status status-${match.lost.status?.toLowerCase().replaceAll(' ', '-')}`}>
-                {match.lost.status}
-              </span>
             </div>
 
-            {/* ARROW CONNECTOR */}
-            <div className="match-col-arrow" aria-hidden="true">
-              <div className="arrow-circle">
-                <ArrowRight size={18}/>
-              </div>
-            </div>
-
-            {/* 3. FOUND REPORT */}
-            <div className="match-card-col match-col-report match-col-found">
-              <div className="match-report-badge-row">
-                <span className="eyebrow eyebrow-pill pill-found">FOUND REPORT</span>
-                <code className="match-ref-code">{match.found.ref || 'No ref'}</code>
-              </div>
-              <div className="match-report-img-wrap">
-                <ReportImage report={match.found}/>
-              </div>
-              <b className="match-item-title">{match.found.item}</b>
-              <div className="match-report-meta">
-                <span className="match-meta-pill">{match.found.category}</span>
-                <span className="match-meta-loc" title={match.found.location}><MapPinned size={12}/> {String(match.found.location || 'Unspecified').replace(/Â·/g, '·')}</span>
-                <span className="match-meta-date"><Clock size={12}/> {match.found.date}</span>
-              </div>
-              <span className={`status status-${match.found.status?.toLowerCase().replaceAll(' ', '-')}`}>
-                {match.found.status}
-              </span>
-            </div>
-
-            {/* 4. MATCH ANALYSIS */}
-            <div className="match-card-col match-col-analysis">
+            {/* 3. RIGHT SECTION: MATCH ANALYSIS (32-38%) */}
+            <div className="match-card-col match-section-analysis match-col-analysis">
               <div className="analysis-header-row">
                 <span className="analysis-heading-title"><Sparkles size={14}/> MULTI-STAGE MATCH ANALYSIS</span>
               </div>
@@ -564,37 +567,37 @@ function EnhancedMatchReview({ matches, onOpenReports, onStatusChange }) {
               {/* 6 Metrics Grid */}
               <div className="match-metrics-grid-pro">
                 <div className="metric-chip">
-                  <span className="metric-chip-label">CATEGORY</span>
+                  <span className="metric-chip-label" title="Category Compatibility">CATEGORY</span>
                   <strong className={`metric-chip-value ${match.categoryCompatibility === 'Incompatible' ? 'val-danger' : 'val-success'}`}>
                     {match.categoryCompatibility || 'Compatible'}
                   </strong>
                 </div>
                 <div className="metric-chip">
-                  <span className="metric-chip-label">ATTRIBUTES</span>
+                  <span className="metric-chip-label" title="Attribute Similarity">ATTRIBUTES</span>
                   <strong className="metric-chip-value">
                     {typeof match.attributeSimilarity === 'number' ? `${match.attributeSimilarity}%` : '—'}
                   </strong>
                 </div>
                 <div className="metric-chip">
-                  <span className="metric-chip-label">VISUAL APPEARANCE</span>
+                  <span className="metric-chip-label" title="Visual Appearance Similarity">VISUAL APPEARANCE</span>
                   <strong className="metric-chip-value">
                     {typeof match.visualAppearanceSimilarity === 'number' ? `${match.visualAppearanceSimilarity}%` : '—'}
                   </strong>
                 </div>
                 <div className="metric-chip">
-                  <span className="metric-chip-label">PHYSICAL IDENTITY</span>
+                  <span className="metric-chip-label" title="Physical Identity Confidence">PHYSICAL IDENTITY</span>
                   <strong className={`metric-chip-value ${match.physicalIdentityConfidence >= 75 ? 'val-success' : match.physicalIdentityConfidence >= 50 ? 'val-warning' : 'val-muted'}`}>
                     {typeof match.physicalIdentityConfidence === 'number' ? `${match.physicalIdentityConfidence}%` : '—'}
                   </strong>
                 </div>
                 <div className="metric-chip">
-                  <span className="metric-chip-label">LOCATION</span>
+                  <span className="metric-chip-label" title="Location Similarity">LOCATION</span>
                   <strong className="metric-chip-value">
                     {typeof match.locationCompatibility === 'number' ? `${match.locationCompatibility}%` : 'Unspecified'}
                   </strong>
                 </div>
                 <div className="metric-chip">
-                  <span className="metric-chip-label">DATE</span>
+                  <span className="metric-chip-label" title="Date Similarity">DATE</span>
                   <strong className="metric-chip-value">
                     {typeof match.dateCompatibility === 'number' ? `${match.dateCompatibility}%` : 'Unspecified'}
                   </strong>
